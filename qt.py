@@ -116,11 +116,57 @@ DEFAULT_CONFIG = {
     },
 }
 
-TRANSLATE_SYSTEM = (
-    "你是中英词典。把用户输入的中文词或短句翻译成最自然、最常用的英文。"
-    "只输出英文译文本身：单词返回 1-3 个最常用对应词，每行一个，按常用度排序；"
-    "短语或句子只返回一行译文。不要编号、不要解释、不要加引号或标点以外的内容。"
-)
+# ---------------------------------------------------------------- 提示词层（G1）
+# 方向 × 领域 组合成 system prompt，避免以后每个领域复制一段提示词。
+
+TRANSLATE_DIRECTIONS = ("zh2en", "en2zh")
+DOMAINS = {"general": "通用", "dev": "编程", "academic": "学术"}
+
+_DOMAIN_HINTS = {
+    "general": "",
+    "dev": "按软件开发语境理解，优先给编程与计算机领域里最常用的译法。",
+    "academic": "按学术与工程技术语境理解，优先给论文、机械/材料等专业领域里最常用的术语。",
+}
+
+_TRANSLATE_TEMPLATES = {
+    "zh2en": (
+        "你是中英词典。把用户输入的中文词或短句翻译成最自然、最常用的英文。"
+        "只输出英文译文本身：单词返回 1-3 个最常用对应词，每行一个，按常用度排序；"
+        "短语或句子只返回一行译文。不要编号、不要解释、不要加引号或标点以外的内容。%s"
+    ),
+    "en2zh": (
+        "你是英汉词典。把用户输入的英文单词或短语翻译成最自然、最常用的中文。"
+        "只输出中文译文本身：单词返回 1-3 个最常用对应词，每行一个，按常用度排序；"
+        "短语或句子只返回一行译文。不要编号、不要解释、不要加引号或标点以外的内容。%s"
+    ),
+}
+
+
+def has_cjk(text):
+    """是否含汉字（含扩展 A 区与兼容区，够覆盖日常输入）。"""
+    return any("\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf" for ch in (text or ""))
+
+
+def detect_direction(text):
+    """含汉字按中→英，否则按英→中。"""
+    return "zh2en" if has_cjk(text) else "en2zh"
+
+
+def is_translatable(text):
+    """至少含一个字母或汉字才值得发请求；纯数字、符号直接拦掉。"""
+    return any(ch.isalpha() or has_cjk(ch) for ch in (text or ""))
+
+
+def build_translate_system(direction="zh2en", domain="general"):
+    if direction not in TRANSLATE_DIRECTIONS:
+        raise ValueError("未知翻译方向：%s" % direction)
+    if domain not in DOMAINS:
+        raise ValueError("未知领域：%s" % domain)
+    return _TRANSLATE_TEMPLATES[direction] % _DOMAIN_HINTS[domain]
+
+
+# 兼容旧调用：默认中→英、通用领域
+TRANSLATE_SYSTEM = build_translate_system("zh2en", "general")
 
 DETAIL_SYSTEM = "你是词典编辑。只输出严格 JSON，不要 Markdown 代码块，不要任何解释。"
 
@@ -337,9 +383,9 @@ def parse_candidates(content, limit=3):
     return out
 
 
-def translate_text(cfg, text):
+def translate_text(cfg, text, domain="general"):
     messages = [
-        {"role": "system", "content": TRANSLATE_SYSTEM},
+        {"role": "system", "content": build_translate_system(detect_direction(text), domain)},
         {"role": "user", "content": text},
     ]
     content = chat(cfg, messages, max_tokens=256)
@@ -1228,7 +1274,7 @@ class MainWindow(QWidget):
         inner.setSpacing(6)
 
         self.input = SmartLineEdit()
-        self.input.setPlaceholderText("输入中文，回车翻译")
+        self.input.setPlaceholderText("输入中文或英文，回车翻译")
         self.input.setFixedHeight(36)
         self.input.setClearButtonEnabled(True)
         self.input.textChanged.connect(self.on_text_changed)
@@ -1589,7 +1635,7 @@ class MainWindow(QWidget):
     def on_text_changed(self, text):
         if self._filling:
             return
-        if not text and self.mode in ("result", "error", "loading"):
+        if not text and self.mode in ("result", "error", "loading", "empty"):
             self._req += 1
             self._detail_req += 1
             self.mode = "history"
@@ -1680,6 +1726,20 @@ class MainWindow(QWidget):
     def translate(self, text):
         text = (text or "").strip()
         if not text:
+            return
+        if not is_translatable(text):
+            # 纯数字/符号不发请求，只给空提示
+            self._req += 1
+            self._detail_req += 1
+            self.mode = "empty"
+            self.result_query = text
+            self.candidates = []
+            self._history_nav = False
+            self._set_history_header(False)
+            self._hide_detail()
+            self.detail_btn.hide()
+            self._show_placeholder("没有可翻译的字母或汉字", "#8A8F99")
+            self._update_hint()
             return
         self._req += 1
         rid = self._req
@@ -1907,7 +1967,7 @@ class MainWindow(QWidget):
         elif self.mode == "error":
             text = "Enter 重试 · Esc 关闭"
         else:
-            text = "↑↓ 选历史 · Enter 翻译 · Esc 关闭" if self.list.isVisible() else "输入中文，Enter 翻译 · Esc 关闭"
+            text = "↑↓ 选历史 · Enter 翻译 · Esc 关闭" if self.list.isVisible() else "输入中文或英文，Enter 翻译 · Esc 关闭"
         self.hint.setText(text)
 
     def eventFilter(self, obj, event):
@@ -2123,6 +2183,9 @@ def cli_main(argv):
     if not text:
         print(USAGE, file=sys.stderr)
         return 2
+    if not is_translatable(text):
+        print("输入中没有可翻译的字母或汉字", file=sys.stderr)
+        return 0
     cfg = load_config()
     if not provider_chain(cfg):
         print("未配置 API Key。先运行 pythonw qt.py，在托盘菜单打开「设置」。", file=sys.stderr)

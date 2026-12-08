@@ -43,11 +43,19 @@ WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SERVER_NAME = "QuickTranslate-" + (os.environ.get("USERNAME") or "user")
 
-DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+_data_override = os.environ.get("QT_DATA_DIR")
+DATA_DIR = (
+    Path(_data_override)
+    if _data_override
+    else Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+)
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.jsonl"
 CACHE_PATH = DATA_DIR / "detail_cache.json"
+TRANSLATE_CACHE_PATH = DATA_DIR / "translate_cache.json"
 LOG_PATH = DATA_DIR / "app.log"
+CACHE_MAX_ITEMS = 500
+CACHE_TTL = 7 * 86400
 STARTUP_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "Microsoft/Windows/Start Menu/Programs/Startup"
 STARTUP_FILE = STARTUP_DIR / (APP_NAME + ".vbs")
 BASE_DIR = Path(__file__).resolve().parent
@@ -59,6 +67,7 @@ USAGE = """QuickTranslate %s
   pythonw qt.py                 启动托盘常驻
   python  qt.py <中文>          命令行翻译
   python  qt.py --copy <中文>   翻译并写入剪贴板
+  python  qt.py --force <中文>  跳过缓存重新请求
 """ % APP_VERSION
 
 PROVIDER_PRESETS = {
@@ -383,7 +392,14 @@ def parse_candidates(content, limit=3):
     return out
 
 
-def translate_text(cfg, text, domain="general"):
+def translate_text(cfg, text, domain="general", force=False):
+    """翻译并落本地缓存。force=True（Ctrl+Enter）跳过缓存重新请求。"""
+    key = translate_cache_key(cfg, text, domain)
+    cache = load_cache(TRANSLATE_CACHE_PATH)
+    if not force:
+        hit = cache_get(cache, key, CACHE_TTL)
+        if isinstance(hit, list) and hit:
+            return list(hit)
     messages = [
         {"role": "system", "content": build_translate_system(detect_direction(text), domain)},
         {"role": "user", "content": text},
@@ -392,6 +408,8 @@ def translate_text(cfg, text, domain="general"):
     cands = parse_candidates(content, int(cfg.get("max_candidates") or 3))
     if not cands:
         raise LLMError("模型返回为空")
+    cache[key] = {"ts": time.time(), "data": list(cands)}
+    save_cache(TRANSLATE_CACHE_PATH, cache)
     return cands
 
 
@@ -512,39 +530,64 @@ def clear_history():
         log("清空历史失败：%s" % e)
 
 
-def load_detail_cache():
+def load_cache(path):
     try:
-        if CACHE_PATH.exists():
-            data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return data
-    except Exception:
-        pass
+    except Exception as e:
+        # 缓存损坏不致命：静默重建，下次保存会覆盖
+        log("读取缓存失败(%s)：%s" % (path.name, e))
     return {}
 
 
-def save_detail_cache(cache):
+def save_cache(path, cache, ttl=CACHE_TTL, limit=CACHE_MAX_ITEMS):
+    """统一落盘：保留最后 limit 条、丢弃超过 ttl 的条目；失败只记日志。"""
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         now = time.time()
         pruned = {}
-        for k, v in list(cache.items())[-500:]:
-            if isinstance(v, dict) and now - float(v.get("ts", 0)) < 7 * 86400:
+        for k, v in list(cache.items())[-limit:]:
+            if isinstance(v, dict) and now - float(v.get("ts", 0)) < ttl:
                 pruned[k] = v
-        tmp = CACHE_PATH.with_suffix(".tmp")
+        tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(pruned, ensure_ascii=False), encoding="utf-8")
-        os.replace(str(tmp), str(CACHE_PATH))
+        os.replace(str(tmp), str(path))
+        return pruned
     except Exception as e:
-        log("写缓存失败：%s" % e)
+        log("写缓存失败(%s)：%s" % (path.name, e))
+        return cache
 
 
-def get_cached_detail(cache, key, ttl=86400):
+def cache_get(cache, key, ttl=CACHE_TTL):
     item = cache.get(key)
     if not isinstance(item, dict):
         return None
-    if time.time() - float(item.get("ts", 0)) > ttl:
+    try:
+        age = time.time() - float(item.get("ts", 0))
+    except (TypeError, ValueError):
         return None
-    data = item.get("data")
+    if age > ttl:
+        return None
+    return item.get("data")
+
+
+def translate_cache_key(cfg, text, domain="general"):
+    """模型与领域都进 key：换模型、换领域不能串缓存。"""
+    return "%s|%s|%s" % ((cfg.get("model") or "").strip(), domain, text)
+
+
+def load_detail_cache():
+    return load_cache(CACHE_PATH)
+
+
+def save_detail_cache(cache):
+    return save_cache(CACHE_PATH, cache)
+
+
+def get_cached_detail(cache, key, ttl=86400):
+    data = cache_get(cache, key, ttl)
     return data if isinstance(data, dict) else None
 
 
@@ -719,14 +762,16 @@ class TranslateWorker(QThread):
     done = pyqtSignal(list)
     fail = pyqtSignal(str)
 
-    def __init__(self, cfg, text):
+    def __init__(self, cfg, text, force=False, domain="general"):
         super().__init__()
         self.cfg = cfg
         self.text = text
+        self.force = force
+        self.domain = domain
 
     def run(self):
         try:
-            self.done.emit(translate_text(self.cfg, self.text))
+            self.done.emit(translate_text(self.cfg, self.text, self.domain, force=self.force))
         except Exception as e:
             self.fail.emit(str(e))
 
@@ -1723,7 +1768,7 @@ class MainWindow(QWidget):
 
     # ---------- 翻译
 
-    def translate(self, text):
+    def translate(self, text, force=False):
         text = (text or "").strip()
         if not text:
             return
@@ -1754,7 +1799,7 @@ class MainWindow(QWidget):
         self._show_placeholder("翻译中…", "#8A8F99")
         self._update_hint()
 
-        worker = TranslateWorker(copy.deepcopy(self.cfg), text)
+        worker = TranslateWorker(copy.deepcopy(self.cfg), text, force=force)
         self._workers.append(worker)
         worker.done.connect(lambda cands, rid=rid: self._on_translate_done(rid, cands))
         worker.fail.connect(lambda err, rid=rid: self._on_translate_fail(rid, err))
@@ -1887,7 +1932,7 @@ class MainWindow(QWidget):
             return
 
         if mods & Qt.ControlModifier:
-            self.translate(text)
+            self.translate(text, force=True)
             return
 
         if self.mode == "result" and self.result_query == text and self.candidates:
@@ -2167,10 +2212,13 @@ def cli_main(argv):
         except Exception:
             pass
     copy_flag = False
+    force_flag = False
     words = []
     for arg in argv:
         if arg in ("--copy", "-c"):
             copy_flag = True
+        elif arg in ("--force", "-f"):
+            force_flag = True
         elif arg in ("-h", "--help"):
             print(USAGE)
             return 0
@@ -2191,7 +2239,7 @@ def cli_main(argv):
         print("未配置 API Key。先运行 pythonw qt.py，在托盘菜单打开「设置」。", file=sys.stderr)
         return 2
     try:
-        cands = translate_text(cfg, text)
+        cands = translate_text(cfg, text, force=force_flag)
     except Exception as e:
         print("翻译失败：%s" % e, file=sys.stderr)
         return 1

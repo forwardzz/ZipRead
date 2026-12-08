@@ -34,7 +34,7 @@ Compare it with `SHA256SUMS.txt` from the same release.
 - Input prefixes: `/dev word` asks only for software/engineering terms; `/ac word` returns autocomplete-style candidates (spaces, tokenization, terminology).
 - Chinese input → 1–5 English candidates (3 by default), one per line; `Enter` copies the selected row, `1/2/3` copies that row, click works too.
 - Detail view asks a second time for phonetics, part of speech, senses, collocations, and bilingual examples. The 🔊 button reads the word with Windows SAPI; details are cached for 24 hours.
-- The model name in the composer opens a model menu: click a row to switch, or pin the current model as the default baseline.
+- The model name in the composer opens a model menu: click a row to switch, or pin the current model as the default baseline. The list is editable as JSON under Settings → Advanced, with one-click presets for Ollama, OpenAI and DeepSeek; local endpoints work without an API key.
 - Optional fallback provider: when the primary endpoint times out or is rate-limited, requests retry on a second endpoint. **Off by default**; enable and fill in a second key in settings.
 - Appearance follows the system, or force light/dark. Three palettes cover the main window, settings, history, details, and tray icon, switching live.
 - Advanced settings: hotkey, timeout (3–120 s), candidate count (1–5), and fallback provider, all in the GUI. Fallback fields stay disabled until enabled.
@@ -86,20 +86,27 @@ Environment variables override the config (highest priority): `QT_API_KEY`, `QT_
 
 Everything lives in `%APPDATA%\QuickTranslate\`:
 
-- `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), custom model list (`custom_models`)
+- `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), model list (`models`)
 - `history.jsonl`: search history, one entry per line, 500 max; compacted by query once over 256 KB
 - `detail_cache.json`: detail cache, 24-hour expiry
 - `app.log`: error log (exceptions only, never the key)
 
 To move to another machine, copy `config.json`.
 
-For a custom endpoint with several models, add:
+To alternate between models (or use a local Ollama), write `models` in `config.json`; the legacy `custom_models` key is still accepted and migrated on first run:
 
 ```json
-"custom_models": ["your-model-a", "your-model-b"]
+"models": [
+  {"name": "Ollama local", "model": "qwen2.5:7b",
+   "provider": "custom", "base_url": "http://127.0.0.1:11434/v1", "params": {}},
+  {"name": "OpenAI", "model": "gpt-4o-mini",
+   "provider": "openai", "base_url": "https://api.openai.com/v1", "params": {}},
+  {"name": "DeepSeek", "model": "deepseek-chat",
+   "provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "params": {}}
+]
 ```
 
-They appear in the model menu beside the input.
+The menu shows `name`; switching applies `provider` / `base_url` / `params` and keeps the top-level `api_key`. Local endpoints (`127.0.0.1`, `localhost`, `::1`) may omit the key.
 
 ## Tests
 
@@ -125,7 +132,7 @@ pip install -r requirements-dev.txt
 pyinstaller --noconfirm --clean QuickTranslate.spec
 ```
 
-Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE), producing a ~22 MB binary. `dist\QuickTranslate.exe` runs on double-click; when launched with arguments from a terminal (`QuickTranslate.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
+Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE), producing a ~27 MB binary. `dist\QuickTranslate.exe` runs on double-click; when launched with arguments from a terminal (`QuickTranslate.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
 
 > **conda users**: Anaconda's PyQt ships renamed `Qt6Core_conda.dll` files that PyInstaller cannot detect, producing an exe that fails with `ImportError: DLL load failed while importing QtCore`. Create a clean `python -m venv .venv`, `pip install PyQt6 pyinstaller`, and build there — that is how this repo's releases are built.
 

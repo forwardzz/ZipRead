@@ -42,7 +42,7 @@ try:  # Qt 6 / PyQt6：v2.0 主线
         QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
         QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
         QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
-        QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea,
+        QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea, QPlainTextEdit,
     )
     QT6 = True
 except ImportError:  # Qt 5 / PyQt5：兼容旧环境
@@ -56,7 +56,7 @@ except ImportError:  # Qt 5 / PyQt5：兼容旧环境
         QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
         QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
         QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
-        QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea,
+        QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea, QPlainTextEdit,
     )
     QT6 = False
 
@@ -143,7 +143,7 @@ else:
     PALETTE_DISABLED = getattr(QPalette, "Disabled")
 
 APP_NAME = "QuickTranslate"
-APP_VERSION = "1.0.1"
+APP_VERSION = "2.0.0"
 WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SELECTION_HOTKEY_ID = 0x51A8
@@ -191,6 +191,16 @@ PROVIDER_PRESETS = {
     },
     "custom": {"label": "自定义", "base_url": "", "model": "", "params": {}},
 }
+
+# 自定义模型列表的内置直连预设（F16），可在设置「高级 → 模型列表」里一键插入
+MODEL_PRESETS = (
+    {"name": "Ollama 本地", "provider": "ollama", "params": {},
+     "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b"},
+    {"name": "OpenAI", "provider": "openai", "params": {},
+     "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
+    {"name": "DeepSeek", "provider": "deepseek", "params": {},
+     "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
+)
 
 # 输入框右侧模型菜单的可选项（只列当前 provider 下验证过的）
 MODEL_CHOICES = {
@@ -658,6 +668,89 @@ def _needs_key_migration(raw):
                 and not is_encrypted_secret(fb.get("api_key")))
 
 
+def _clean_model_entry(raw, index):
+    if not isinstance(raw, dict):
+        return None, "模型列表第 %d 项不是对象" % index
+    model = str(raw.get("model") or "").strip()
+    if not model:
+        return None, "模型列表第 %d 项缺少 model" % index
+    name = str(raw.get("name") or model).strip() or model
+    provider = str(raw.get("provider") or "custom").strip() or "custom"
+    base_url = str(raw.get("base_url") or "").strip()
+    params = raw.get("params")
+    if not isinstance(params, dict):
+        params = {}
+    return ({"name": name, "provider": provider, "base_url": base_url,
+             "model": model, "params": params}, "")
+
+
+def normalize_models(raw):
+    """把 config 里的 models 规整成 [{name,provider,base_url,model,params}]。
+
+    返回 (列表, 错误)。错误只用于设置界面提示；配置文件里的坏项会被拒绝。
+    """
+    if raw is None:
+        return [], ""
+    if not isinstance(raw, list):
+        return [], "models 必须是数组"
+    out = []
+    seen = set()
+    for index, item in enumerate(raw, 1):
+        entry, err = _clean_model_entry(item, index)
+        if err:
+            return [], err
+        name = entry["name"]
+        base = name
+        n = 2
+        while name.casefold() in seen:
+            name = "%s (%d)" % (base, n)
+            n += 1
+        entry["name"] = name
+        seen.add(name.casefold())
+        out.append(entry)
+    return out, ""
+
+
+def migrate_models(cfg):
+    """F16 迁移：models 优先；旧配置从 custom_models / 当前模型 / 内置候选生成。"""
+    models, _ = normalize_models(cfg.get("models"))
+    if models:
+        return models
+    provider = (cfg.get("provider") or "dashscope").strip() or "dashscope"
+    preset = PROVIDER_PRESETS.get(provider) or {}
+    base_url = (cfg.get("base_url") or "").strip() or preset.get("base_url", "")
+    params = dict(preset.get("params") or {})
+    seeds = []
+
+    def add(model):
+        model = (model or "").strip()
+        if model and model not in [m["model"] for m in seeds]:
+            seeds.append({"name": model, "provider": provider,
+                          "base_url": base_url, "model": model,
+                          "params": dict(params)})
+
+    for model in cfg.get("custom_models") or []:
+        if isinstance(model, str):
+            add(model)
+    add(cfg.get("model"))
+    add(cfg.get("default_model"))
+    for model, _label in MODEL_CHOICES.get(provider, []):
+        add(model)
+    return seeds
+
+
+def parse_models_text(text):
+    """解析设置里「模型列表」的 JSON 文本，返回 (列表, 错误)。"""
+    raw = (text or "").strip()
+    if not raw:
+        return [], ""
+    try:
+        data = json.loads(raw)
+    except Exception as e:
+        return [], "模型列表不是合法 JSON：%s" % e
+    return normalize_models(data)
+
+
 def _merge_config(raw):
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if isinstance(raw, dict):
@@ -685,6 +778,8 @@ def load_config():
     # 兼容旧配置：没有默认模型时，把当前模型当作默认
     if not (cfg.get("default_model") or "").strip():
         cfg["default_model"] = (cfg.get("model") or "").strip()
+    # F16：模型列表统一成 models 数组；旧配置无感迁移
+    cfg["models"] = migrate_models(cfg)
 
     # 密文解密；失败则置空并打标记，由 GUI/CLI 提示重填
     lost = []
@@ -753,9 +848,20 @@ def save_config(cfg):
     os.replace(str(tmp), str(CONFIG_PATH))
 
 
+def is_local_endpoint(base_url):
+    """本地 Ollama / LM Studio 等端点允许不填 API Key。"""
+    try:
+        host = (urllib.parse.urlparse(base_url or "").hostname or "").lower()
+    except Exception:
+        return False
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
 def provider_chain(cfg):
     chain = []
-    if cfg.get("api_key") and cfg.get("base_url") and cfg.get("model"):
+    key = cfg.get("api_key") or ""
+    if (key or is_local_endpoint(cfg.get("base_url"))) \
+            and cfg.get("base_url") and cfg.get("model"):
         chain.append({
             "provider": cfg.get("provider", "custom"),
             "api_key": cfg["api_key"],
@@ -790,9 +896,10 @@ def _chat_one(p, messages, max_tokens, timeout):
     body.update(p.get("params") or {})
     headers = {
         "Content-Type": "application/json",
-        "Authorization": "Bearer " + p["api_key"],
         "User-Agent": "OpenAI/Python 1.0",
     }
+    if p.get("api_key"):
+        headers["Authorization"] = "Bearer " + p["api_key"]
     headers.update(p.get("extra_headers") or {})
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
@@ -832,7 +939,7 @@ def _chat_one(p, messages, max_tokens, timeout):
 def chat(cfg, messages, max_tokens, timeout=None):
     chain = provider_chain(cfg)
     if not chain:
-        raise LLMError("未配置 API Key")
+        raise LLMError("未配置 API Key（本地服务可留空）")
     timeout = timeout or cfg.get("timeout") or 15
     errors = []
     for p in chain:
@@ -1481,6 +1588,27 @@ class SettingsDialog(QDialog):
         adv_form.addRow("备用 API Key", self.fb_key)
         adv_form.addRow("备用 Base URL", self.fb_base)
         adv_form.addRow("备用模型", self.fb_model)
+
+        self.models_edit = QPlainTextEdit()
+        self.models_edit.setFixedHeight(88)
+        self.models_edit.setPlaceholderText(
+            '[{"name": "Ollama 本地", "provider": "ollama", '
+            '"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b"}]')
+        self.models_edit.setPlainText(json.dumps(
+            self.cfg.get("models") or [], ensure_ascii=False, indent=2))
+        self.preset_combo = QComboBox()
+        for preset in MODEL_PRESETS:
+            self.preset_combo.addItem(preset["name"], preset["name"])
+        add_preset_btn = QPushButton("添加预设")
+        add_preset_btn.clicked.connect(self._add_preset)
+        preset_row = QWidget()
+        preset_lay = QHBoxLayout(preset_row)
+        preset_lay.setContentsMargins(0, 0, 0, 0)
+        preset_lay.setSpacing(8)
+        preset_lay.addWidget(self.preset_combo, 1)
+        preset_lay.addWidget(add_preset_btn)
+        adv_form.addRow("模型列表", self.models_edit)
+        adv_form.addRow("", preset_row)
         self.adv_panel.hide()
 
         self.fb_enabled.toggled.connect(self._sync_fallback_fields)
@@ -1551,6 +1679,21 @@ class SettingsDialog(QDialog):
             self.sizeHint().width(), self.sizeHint().height(),
             avail.width(), avail.height()))
 
+    def _add_preset(self):
+        preset = dict(MODEL_PRESETS[self.preset_combo.currentIndex()])
+        models, err = parse_models_text(self.models_edit.toPlainText())
+        if err:
+            self._set_status(err, False)
+            return
+        if any(m["model"] == preset["model"]
+               and m["base_url"] == preset["base_url"] for m in models):
+            self._set_status("该预设已在模型列表中", False)
+            return
+        models.append(preset)
+        self.models_edit.setPlainText(
+            json.dumps(models, ensure_ascii=False, indent=2))
+        self._set_status("已添加预设：%s" % preset["name"], True)
+
     def _sync_fallback_fields(self):
         enabled = self.fb_enabled.isChecked()
         for w in (self.fb_provider, self.fb_key, self.fb_base, self.fb_model):
@@ -1600,12 +1743,16 @@ class SettingsDialog(QDialog):
             (PROVIDER_PRESETS.get(fb_provider) or {}).get("params") or {})
         fallback["extra_headers"] = dict(fallback.get("extra_headers") or {})
         cfg["fallback"] = fallback
+        models, _err = parse_models_text(self.models_edit.toPlainText())
+        if _err:
+            models = list(self.cfg.get("models") or [])
+        cfg["models"] = models
         return cfg
 
     def _test(self):
         cfg = self.build_config()
-        if not cfg["api_key"]:
-            self._set_status("先填 API Key", False)
+        if not cfg["api_key"] and not is_local_endpoint(cfg["base_url"]):
+            self._set_status("先填 API Key（本地服务可留空）", False)
             return
         if not cfg["base_url"] or not cfg["model"]:
             self._set_status("Base URL 和模型不能为空", False)
@@ -1666,12 +1813,18 @@ class SettingsDialog(QDialog):
         self.status.setStyleSheet("color:%s;font-size:12px;" % color)
 
     def _save(self):
-        if not self.key.text().strip():
-            self._set_status("API Key 不能为空", False)
+        if (not self.key.text().strip()
+                and not is_local_endpoint(self.base.text().strip())):
+            self._set_status("API Key 不能为空（本地服务可留空）", False)
             return
         if not self.base.text().strip() or not self.model.text().strip():
             self._set_status("Base URL 和模型不能为空", False)
             return
+        models, models_err = parse_models_text(self.models_edit.toPlainText())
+        if models_err:
+            self._set_status(models_err, False)
+            return
+        self.cfg["models"] = models
         try:
             primary = parse_hotkey(self.hotkey.text())
             selection = parse_hotkey(self.sel_hotkey.text())
@@ -2079,21 +2232,34 @@ class MainWindow(QWidget):
             pass
         return super().nativeEvent(eventType, message)
 
+    def _model_entries(self):
+        """当前可切换的模型配置；旧配置缺 models 时就地迁移一次。"""
+        entries, _err = normalize_models(self.cfg.get("models"))
+        if not entries:
+            entries = migrate_models(self.cfg)
+            self.cfg["models"] = entries
+        return entries
+
     def _model_options(self):
-        provider = (self.cfg.get("provider") or "dashscope").lower()
-        options = list(MODEL_CHOICES.get(provider, []))
-        if not options and provider == "custom":
-            # 自定义接口的模型列表由 config.json 的 custom_models 提供
-            for model in self.cfg.get("custom_models") or []:
-                if isinstance(model, str) and model.strip():
-                    options.append((model.strip(), model.strip()))
-        known = [m for m, _ in options]
-        for model in ((self.cfg.get("model") or "").strip(),
-                      (self.cfg.get("default_model") or "").strip()):
-            if model and model not in known:
-                options.insert(0, (model, model))
-                known.append(model)
+        options = []
+        seen = set()
+        for entry in self._model_entries():
+            model = entry["model"]
+            if model in seen:
+                continue
+            seen.add(model)
+            label = entry["name"]
+            if label != model:
+                label = "%s · %s" % (label, model)
+            options.append((model, label))
         return options
+
+    def _model_entry(self, model):
+        model = (model or "").strip()
+        for entry in self._model_entries():
+            if entry["model"] == model:
+                return entry
+        return None
 
     def _update_model_button(self):
         current = (self.cfg.get("model") or "").strip()
@@ -2119,6 +2285,16 @@ class MainWindow(QWidget):
             if not (self._model_popup is not None and self._model_popup.isVisible()):
                 self.input.setFocus()
             return
+        entry = self._model_entry(model)
+        if entry:
+            if entry.get("base_url"):
+                self.cfg["base_url"] = entry["base_url"]
+            if entry.get("provider"):
+                provider = entry["provider"]
+                self.cfg["provider"] = (
+                    provider if provider in PROVIDER_PRESETS else "custom")
+            if isinstance(entry.get("params"), dict) and entry["params"]:
+                self.cfg["params"] = dict(entry["params"])
         self.cfg["model"] = model
         try:
             save_config(self.cfg)
@@ -2166,7 +2342,7 @@ class MainWindow(QWidget):
         if dark is None:
             dark = getattr(self, "_dark", False)
         icon_path = BASE_DIR / "assets" / "icon.ico"
-        if icon_path.exists() and not dark:
+        if icon_path.exists():
             return QIcon(str(icon_path))
         pm = QPixmap(64, 64)
         pm.fill(Qt.transparent)
@@ -3097,7 +3273,7 @@ def cli_main(argv):
     if cfg.get("_key_error"):
         print(cfg["_key_error"], file=sys.stderr)
     if not provider_chain(cfg):
-        print("未配置 API Key。先运行 pythonw qt.py，在托盘菜单打开「设置」。", file=sys.stderr)
+        print("未配置可用的模型接口：填 API Key，或把 Base URL 指向本地服务。", file=sys.stderr)
         return 2
     try:
         cands = translate_text(cfg, text, force=force_flag)

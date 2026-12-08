@@ -311,3 +311,105 @@ def test_settings_scrolls_instead_of_clipping(qapp):
     assert dlg.scroll.verticalScrollBar().maximum() > 0
     dlg.close()
     dlg.deleteLater()
+
+
+def test_normalize_models_filters_and_dedupes():
+    models, err = qt.normalize_models([
+        {"name": "a", "model": "m1", "base_url": "u1"},
+        {"name": "a", "model": "m2", "params": {"x": 1}},
+    ])
+    assert err == ""
+    assert [m["name"] for m in models] == ["a", "a (2)"]
+    assert models[1]["provider"] == "custom"
+    assert models[1]["params"] == {"x": 1}
+
+    assert qt.normalize_models([{"name": "no-model"}])[1]
+    assert "数组" in qt.normalize_models({"model": "m"})[1]
+    assert qt.parse_models_text("{bad json")[1].startswith("模型列表不是合法 JSON")
+    assert qt.parse_models_text("") == ([], "")
+
+
+def test_migrate_models_from_legacy_config():
+    cfg = qt._merge_config({
+        "provider": "custom",
+        "base_url": "https://legacy/v1",
+        "model": "old-a",
+        "default_model": "old-b",
+        "custom_models": ["extra-c"],
+        "models": [],
+    })
+    models = qt.migrate_models(cfg)
+    ids = [m["model"] for m in models]
+    assert ids[:3] == ["extra-c", "old-a", "old-b"]
+    assert all(m["provider"] == "custom" for m in models)
+    assert all(m["base_url"] == "https://legacy/v1" for m in models)
+
+
+def test_model_popup_lists_configured_models_and_switches(qapp, monkeypatch):
+    monkeypatch.setattr(qt, "register_hotkey", lambda combo: True)
+    monkeypatch.setattr(qt, "unregister_hotkey", lambda: None)
+    saved = []
+    monkeypatch.setattr(qt, "save_config", lambda cfg: saved.append(dict(cfg)))
+    cfg = qt._merge_config({
+        "provider": "dashscope",
+        "api_key": "sk-test",
+        "base_url": "https://dashscope/v1",
+        "model": "qwen-a",
+        "models": [
+            {"name": "Qwen A", "provider": "dashscope",
+             "base_url": "https://dashscope/v1", "model": "qwen-a"},
+            {"name": "Ollama 本地", "provider": "ollama",
+             "base_url": "http://127.0.0.1:11434/v1", "model": "llama3"},
+            {"name": "DeepSeek", "provider": "custom",
+             "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
+        ],
+    })
+    w = qt.MainWindow(cfg)
+    try:
+        w._model_popup = qt.ModelPopup(w)
+        w._model_popup.refresh()
+        assert len(w._model_popup.rows) == 3
+        assert "Qwen A" in w._model_popup.rows[0].text()
+
+        w._switch_model("llama3")
+        assert w.cfg["model"] == "llama3"
+        assert w.cfg["provider"] == "custom"  # ollama 不是内置服务商
+        assert w.cfg["base_url"] == "http://127.0.0.1:11434/v1"
+        assert saved and saved[-1]["model"] == "llama3"
+
+        w._switch_model("deepseek-chat")
+        assert w.cfg["provider"] == "custom"
+        assert w.cfg["base_url"] == "https://api.deepseek.com/v1"
+    finally:
+        w._model_popup.hide()
+        w.hide()
+        w.deleteLater()
+
+
+def test_settings_adds_preset_into_models_editor(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({}))
+    dlg._add_preset()
+    assert "Ollama" in dlg.models_edit.toPlainText()
+    out = dlg.build_config()
+    assert len(out["models"]) == 1
+    assert out["models"][0]["model"] == "qwen2.5:7b"
+    dlg.deleteLater()
+
+
+def test_local_ollama_allows_empty_key(monkeypatch):
+    assert qt.is_local_endpoint("http://127.0.0.1:11434/v1") is True
+    assert qt.is_local_endpoint("http://localhost:11434/v1") is True
+    assert qt.is_local_endpoint("https://api.deepseek.com/v1") is False
+    cfg = qt._merge_config({
+        "provider": "custom",
+        "api_key": "",
+        "base_url": "http://127.0.0.1:11434/v1",
+        "model": "qwen2.5:7b",
+    })
+    chain = qt.provider_chain(cfg)
+    assert len(chain) == 1 and chain[0]["model"] == "qwen2.5:7b"
+
+    dlg = qt.SettingsDialog(cfg)
+    dlg.key.setText("")
+    assert dlg.build_config()["api_key"] == ""
+    dlg.deleteLater()

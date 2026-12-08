@@ -17,12 +17,12 @@
 
 ## 下载（免安装）
 
-到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-1.0.1-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。
+到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-2.0.0-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。
 
 下载后建议校验完整性：
 
 ```bat
-certutil -hashfile QuickTranslate-1.0.1-win64.exe SHA256
+certutil -hashfile QuickTranslate-2.0.0-win64.exe SHA256
 ```
 
 与 Release 里的 `SHA256SUMS.txt` 对照，一致即可确认文件没被篡改或下载不完整。
@@ -35,6 +35,7 @@ certutil -hashfile QuickTranslate-1.0.1-win64.exe SHA256
 - 输入中文 → 1–5 个英文候选（默认 3），每行一个；`Enter` 复制选中项，数字键 `1/2/3` 直接复制对应行，点击也行。
 - 详情按钮二次请求：音标、词性、中文义项、常见搭配、中英例句；音标旁可点「🔊 朗读」用系统语音读单词；结果缓存 24 小时。
 - 输入框右侧显示当前模型，点击弹出模型菜单：点模型行即切换（立即保存并决定下次启动），菜单右侧一列「设为默认」按钮把当前模型钉为默认基准。
+- 模型列表可自己维护：设置 → 高级设置里按 JSON 增删，内置 Ollama 本地 / OpenAI / DeepSeek 三个预设一键添加；本地端点不填 Key 也能用。
 - 可配置备用服务商：主接口超时或限流时自动切换。**默认关闭**，在设置里开启并填好第二套 Key 才会生效。
 - 外观跟随系统/浅色/深色，三套主题覆盖主窗、设置、历史、详情、托盘图标；切换后立即生效。
 - 高级设置：热键、超时（3–120 秒）、候选数（1–5）、备用服务商都在 GUI 里配；备用未启用时字段自动置灰。
@@ -86,20 +87,27 @@ pythonw qt.py
 
 全部在 `%APPDATA%\QuickTranslate\`：
 
-- `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、自定义模型列表（`custom_models`）
+- `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、模型列表（`models`）
 - `history.jsonl`：搜索历史，一行一条，最多 500 条；文件超过 256 KB 自动按查询去重压缩
 - `detail_cache.json`：详情缓存，24 小时过期
 - `app.log`：错误日志（仅记录异常，不记录 Key）
 
 换电脑或重装，复制 `config.json` 即可。
 
-自定义接口要切换多个模型时，在 `config.json` 里加：
+要交替使用多个模型（或本地 Ollama），在 `config.json` 里写 `models`；旧版 `custom_models` 仍兼容，首次运行会自动迁移：
 
 ```json
-"custom_models": ["your-model-a", "your-model-b"]
+"models": [
+  {"name": "Ollama 本地", "model": "qwen2.5:7b",
+   "provider": "custom", "base_url": "http://127.0.0.1:11434/v1", "params": {}},
+  {"name": "OpenAI", "model": "gpt-4o-mini",
+   "provider": "openai", "base_url": "https://api.openai.com/v1", "params": {}},
+  {"name": "DeepSeek", "model": "deepseek-chat",
+   "provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "params": {}}
+]
 ```
 
-这些模型会出现在输入框右侧的模型菜单里。
+模型菜单按 `name` 显示；切换时自动带出 `provider` / `base_url` / `params`，密钥沿用顶层 `api_key`。`127.0.0.1` / `localhost` / `::1` 的本地端点允许不填 Key。
 
 ## 测试
 
@@ -108,7 +116,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-单元/接口测试，不联网、不碰 `%APPDATA%`：覆盖双向识别、候选解析、DPAPI 配置读写与迁移、缓存读写/过期/换模型与领域不串、历史压缩、CLI、主题解析与配色、热键解析/取词，以及设置窗/主窗的 offscreen GUI 用例。断网环境下同样全绿。
+单元/接口测试，不联网、不碰 `%APPDATA%`：覆盖双向识别、候选解析、DPAPI 配置读写与迁移、缓存读写/过期/换模型与领域不串、历史压缩、CLI、主题解析与配色、热键解析/取词、模型列表迁移与本地免 Key，以及设置窗/主窗的 offscreen GUI 用例。断网环境下同样全绿。
 
 另有打包相关的离线自测（开机自启路径、剪贴板写入等）：
 
@@ -125,7 +133,7 @@ pip install -r requirements-dev.txt
 pyinstaller --noconfirm --clean QuickTranslate.spec
 ```
 
-打包参数集中在 `QuickTranslate.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，产物约 22 MB。生成的 `dist\QuickTranslate.exe` 可直接双击；从终端带参数运行（`QuickTranslate.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
+打包参数集中在 `QuickTranslate.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，产物约 27 MB。生成的 `dist\QuickTranslate.exe` 可直接双击；从终端带参数运行（`QuickTranslate.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
 
 > **conda 用户注意**：anaconda 自带的 PyQt 用的是改名后的 `Qt6Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt6 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
 
@@ -144,17 +152,15 @@ pyinstaller --noconfirm --clean QuickTranslate.spec
 
 ```
 quick-translate/
-├─ qt.py            # 主程序（GUI + 翻译 + 详情 + CLI）
-├─ start.vbs        # 无控制台启动
-├─ start_debug.bat  # 带控制台启动，便于看报错
-├─ requirements.txt
-├─ README.md
-├─ LICENSE
-├─ tests/
-│  └─ selftest.py   # 离线自测
-└─ assets/
-   ├─ icon.ico
-   └─ icon.png
+├─ qt.py                 # 主程序（GUI + 翻译 + 详情 + CLI）
+├─ QuickTranslate.spec   # PyInstaller 打包配置
+├─ start.vbs / start_debug.bat
+├─ packaging/            # winget / Scoop 清单与发布说明
+├─ tools/                # 演示 GIF、社交预览图生成脚本
+├─ docs/                 # 开发计划、发布检查表、GitHub 元数据
+├─ tests/                # 核心/任务/GUI 测试与离线自测
+├─ README.md / README_EN.md / CHANGELOG.md
+└─ assets/               # 图标、demo.gif、social-preview.png
 ```
 
 ## 许可

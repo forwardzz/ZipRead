@@ -370,7 +370,7 @@ def test_cli_without_key_returns_2(data_dir, capsys):
     for name in ("QT_API_KEY", "QT_BASE_URL", "QT_MODEL", "QT_PROVIDER"):
         os.environ.pop(name, None)
     assert qt.cli_main(["stiffness"]) == 2
-    assert "未配置 API Key" in capsys.readouterr().err
+    assert "未配置可用的模型接口" in capsys.readouterr().err
 
 
 def test_ensure_console_noop_in_source_mode():

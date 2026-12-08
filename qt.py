@@ -10,6 +10,7 @@
 配置与历史保存在 %APPDATA%\\QuickTranslate\\。
 """
 
+import copy
 import ctypes
 import ctypes.wintypes as wt
 import datetime as _dt
@@ -37,7 +38,7 @@ from PyQt5.QtWidgets import (
 )
 
 APP_NAME = "QuickTranslate"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SERVER_NAME = "QuickTranslate-" + (os.environ.get("USERNAME") or "user")
@@ -50,6 +51,8 @@ LOG_PATH = DATA_DIR / "app.log"
 STARTUP_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "Microsoft/Windows/Start Menu/Programs/Startup"
 STARTUP_FILE = STARTUP_DIR / (APP_NAME + ".vbs")
 BASE_DIR = Path(__file__).resolve().parent
+FROZEN = bool(getattr(sys, "frozen", False))
+APP_DIR = Path(sys.executable).resolve().parent if FROZEN else BASE_DIR
 
 USAGE = """QuickTranslate %s
 
@@ -99,6 +102,7 @@ DEFAULT_CONFIG = {
     "params": {"enable_thinking": False},
     "extra_headers": {},
     "hotkey": "Alt+Q",
+    "custom_models": [],
     "max_candidates": 3,
     "timeout": 15,
     "fallback": {
@@ -427,6 +431,31 @@ def append_history(q, results):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception as e:
         log("写历史失败：%s" % e)
+        return
+    compact_history()
+
+
+def compact_history(limit=500, threshold=256 * 1024):
+    """history.jsonl 只追加不删；超过阈值时按查询去重重写，避免无限膨胀。"""
+    try:
+        if not HISTORY_PATH.exists() or HISTORY_PATH.stat().st_size < threshold:
+            return
+        seen = set()
+        out = []
+        for rec in reversed(load_history(limit)):
+            q = rec.get("q")
+            if q in seen:
+                continue
+            seen.add(q)
+            out.append(rec)
+        out.reverse()
+        tmp = HISTORY_PATH.with_name(HISTORY_PATH.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for rec in out:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        os.replace(tmp, HISTORY_PATH)
+    except Exception as e:
+        log("压缩历史失败：%s" % e)
 
 
 def clear_history():
@@ -485,11 +514,18 @@ def copy_to_clipboard(text):
     k32.GlobalLock.restype = ctypes.c_void_p
     k32.GlobalLock.argtypes = [ctypes.c_void_p]
     k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    k32.GlobalFree.argtypes = [ctypes.c_void_p]
     u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
     u32.SetClipboardData.restype = ctypes.c_void_p
     u32.OpenClipboard.argtypes = [ctypes.c_void_p]
     data = (text + "\x00").encode("utf-16-le")
-    if not u32.OpenClipboard(None):
+    opened = False
+    for _ in range(3):
+        if u32.OpenClipboard(None):
+            opened = True
+            break
+        time.sleep(0.03)
+    if not opened:
         raise RuntimeError("剪贴板被占用")
     try:
         u32.EmptyClipboard()
@@ -497,9 +533,14 @@ def copy_to_clipboard(text):
         if not handle:
             raise RuntimeError("内存分配失败")
         ptr = k32.GlobalLock(handle)
+        if not ptr:
+            k32.GlobalFree(handle)
+            raise RuntimeError("内存锁定失败")
         ctypes.memmove(ptr, data, len(data))
         k32.GlobalUnlock(handle)
-        u32.SetClipboardData(CF_UNICODETEXT, handle)
+        if not u32.SetClipboardData(CF_UNICODETEXT, handle):
+            k32.GlobalFree(handle)
+            raise RuntimeError("写入剪贴板失败")
     finally:
         u32.CloseClipboard()
 
@@ -595,9 +636,14 @@ def autostart_enabled():
 def set_autostart(enabled):
     if enabled:
         STARTUP_DIR.mkdir(parents=True, exist_ok=True)
+        target = (
+            str(Path(sys.executable).resolve())
+            if FROZEN
+            else str(BASE_DIR / "start.vbs")
+        )
         content = (
             'CreateObject("WScript.Shell").Run """%s""", 0, False\r\n'
-            % str(BASE_DIR / "start.vbs")
+            % target
         )
         STARTUP_FILE.write_text(content, encoding="utf-8")
     else:
@@ -640,7 +686,7 @@ class TranslateWorker(QThread):
 
 
 class DetailWorker(QThread):
-    done = pyqtSignal(dict)
+    done = pyqtSignal(dict, str)
     fail = pyqtSignal(str)
 
     def __init__(self, cfg, word):
@@ -650,7 +696,8 @@ class DetailWorker(QThread):
 
     def run(self):
         try:
-            self.done.emit(fetch_detail(self.cfg, self.word))
+            self.done.emit(fetch_detail(self.cfg, self.word),
+                           str(self.cfg.get("model") or ""))
         except Exception as e:
             self.fail.emit(str(e))
 
@@ -936,8 +983,6 @@ class HistoryDialog(QDialog):
 
 # ---------------------------------------------------------------- 主窗口
 
-# ---------------------------------------------------------------- 主窗口
-
 class SmartLineEdit(QLineEdit):
     """记录输入法组合状态，避免回车/数字键把拼音候选当成命令。"""
 
@@ -1099,6 +1144,7 @@ class MainWindow(QWidget):
         self._detail_req = 0
         self._workers = []
         self._detail_workers = []
+        self._quitting = False
         self._modal_open = False
         self._history_nav = False
         self._filling = False
@@ -1265,6 +1311,11 @@ class MainWindow(QWidget):
     def _model_options(self):
         provider = (self.cfg.get("provider") or "dashscope").lower()
         options = list(MODEL_CHOICES.get(provider, []))
+        if not options and provider == "custom":
+            # 自定义接口的模型列表由 config.json 的 custom_models 提供
+            for model in self.cfg.get("custom_models") or []:
+                if isinstance(model, str) and model.strip():
+                    options.append((model.strip(), model.strip()))
         known = [m for m, _ in options]
         for model in ((self.cfg.get("model") or "").strip(),
                       (self.cfg.get("default_model") or "").strip()):
@@ -1643,7 +1694,7 @@ class MainWindow(QWidget):
         self._show_placeholder("翻译中…", "#8A8F99")
         self._update_hint()
 
-        worker = TranslateWorker(self.cfg, text)
+        worker = TranslateWorker(copy.deepcopy(self.cfg), text)
         self._workers.append(worker)
         worker.done.connect(lambda cands, rid=rid: self._on_translate_done(rid, cands))
         worker.fail.connect(lambda err, rid=rid: self._on_translate_fail(rid, err))
@@ -1672,7 +1723,9 @@ class MainWindow(QWidget):
         self.adjust_height()
         self._update_hint()
         append_history(query, cands)
-        self._history = load_history()
+        self._history = [rec for rec in self._history if rec.get("q") != query]
+        self._history.append({"q": query, "r": list(cands)[:5]})
+        self._history = self._history[-500:]
 
     def _on_translate_fail(self, rid, err):
         if rid != self._req:
@@ -1712,17 +1765,18 @@ class MainWindow(QWidget):
         word = self.result_query
         self.detail_btn.setEnabled(False)
         self.detail_btn.setText("加载中")
-        worker = DetailWorker(self.cfg, word)
+        worker = DetailWorker(copy.deepcopy(self.cfg), word)
         self._detail_workers.append(worker)
-        worker.done.connect(lambda data, rid=rid, w=word: self._on_detail_done(rid, data, w))
+        worker.done.connect(
+            lambda data, model, rid=rid, w=word: self._on_detail_done(rid, data, model, w))
         worker.fail.connect(lambda err, rid=rid, w=word: self._on_detail_fail(rid, err, w))
         worker.finished.connect(lambda worker=worker: self._cleanup_detail_worker(worker))
         worker.start()
 
-    def _on_detail_done(self, rid, data, word):
+    def _on_detail_done(self, rid, data, model, word):
         if rid != self._detail_req or word != self.result_query:
             return
-        key = "%s|%s" % (self.cfg.get("model", ""), word)
+        key = "%s|%s" % (model, word)
         self._cache[key] = {"ts": time.time(), "data": data}
         save_detail_cache(self._cache)
         self._render_detail(data)
@@ -1881,6 +1935,7 @@ class MainWindow(QWidget):
             if (
                 self.mode == "result"
                 and Qt.Key_1 <= key <= Qt.Key_9
+                and not self.input.hasSelectedText()
                 and not (event.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
             ):
                 idx = key - Qt.Key_1
@@ -1991,14 +2046,23 @@ class MainWindow(QWidget):
         self._update_model_button()
 
     def on_quit(self):
+        # aboutToQuit 与托盘菜单都会触发，标志位保证只执行一次
+        if getattr(self, "_quitting", False):
+            return
+        self._quitting = True
         unregister_hotkey()
         if hasattr(self, "tray"):
             self.tray.hide()
-        for worker in list(self._workers) + list(self._detail_workers):
+        workers = list(self._workers) + list(self._detail_workers)
+        for worker in workers:
             try:
-                worker.wait(300)
+                worker.wait(250)
             except Exception:
                 pass
+        if any(worker.isRunning() for worker in workers):
+            # urlopen 阻塞无法中断；Qt 销毁运行中的 QThread 会直接 abort
+            log("退出时仍有请求在途，跳过 Qt 析构直接结束进程")
+            os._exit(0)
         QApplication.quit()
 
 

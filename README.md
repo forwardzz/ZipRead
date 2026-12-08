@@ -2,32 +2,42 @@
 
 > 想到一个中文词、不确定英文对应哪个词时，按 `Alt+Q` 即查即走：三个候选，附音标与例句，数字键直接复制。
 
-Windows 桌面查词小工具：按 `Alt+Q` 呼出小窗，输入中文，回车得到英文对应词，再回车复制。底层调用 OpenAI 兼容接口（默认阿里云百炼 `qwen3.8-flash`，可切 DeepSeek）。
+[![Release](https://img.shields.io/github/v/release/forwardzz/quick-translate)](https://github.com/forwardzz/quick-translate/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/forwardzz/quick-translate/total)](https://github.com/forwardzz/quick-translate/releases)
+[![License](https://img.shields.io/github/license/forwardzz/quick-translate)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://github.com/forwardzz/quick-translate/releases/latest)
+
+写英文时卡在一个中文词上——「刚度」「兜底」「防抖」——切浏览器查词太打断思路，装完整词典又嫌重。QuickTranslate 是一个常驻托盘的查词小窗：`Alt+Q` 在鼠标旁弹出，输入中文回车，拿到最多 3 个最常用的英文对应词，按数字键直接复制并收起窗口。
+
+底层直连 OpenAI 兼容接口（默认阿里云百炼 `qwen3.8-flash`，可切 DeepSeek 或任意自定义接口），使用你自己的 API Key。**查询文本只发送给你配置的那个接口，不经过其他服务器**；Key 与历史只存在本机。
 
 ## 下载（免安装）
 
-到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-1.0.0-win64.exe`，双击即用，**不需要装 Python**。配置同样写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。
+到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-1.0.1-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。
+
+下载后建议校验完整性：
 
 ```bat
-certutil -hashfile QuickTranslate-1.0.0-win64.exe SHA256
+certutil -hashfile QuickTranslate-1.0.1-win64.exe SHA256
 ```
-与 Release 里的 `SHA256SUMS.txt` 对照即可确认没被篡改。
+
+与 Release 里的 `SHA256SUMS.txt` 对照，一致即可确认文件没被篡改或下载不完整。
 
 ## 功能
 
 - 全局热键 `Alt+Q`，窗口跟随鼠标出现，置顶、无边框、失焦自动隐藏。
 - 输入中文 → 最多 3 个英文候选，每行一个；`Enter` 复制选中项，数字键 `1/2/3` 直接复制对应行，点击也行。
-- 输入框右侧显示当前模型，点击弹出模型菜单：点模型行即切换（立即保存并决定下次启动），菜单右侧一列「设为默认」按钮把当前模型钉为默认基准；默认模型带「（默认）」后缀，不改「重启沿用上次模型」的规则。
 - 详情按钮二次请求：音标、词性、中文义项、常见搭配、中英例句；结果缓存 24 小时。
-- 搜索历史（浏览器式下拉）：空输入时显示历史，`↑/↓` 选择，`Enter` 填入并翻译；最多保留 500 条。
-- 空输入直接按 `↑/↓` 也会唤出历史栏；历史栏右上角「清空」一键删除全部历史。
+- 输入框右侧显示当前模型，点击弹出模型菜单：点模型行即切换（立即保存并决定下次启动），菜单右侧一列「设为默认」按钮把当前模型钉为默认基准。
+- 可配置备用服务商：主接口超时或限流时自动切换。**默认关闭**，在设置里开启并填好第二套 Key 才会生效。
+- 搜索历史（浏览器式下拉）：空输入时显示历史，`↑/↓` 选择，`Enter` 填入并翻译；最多保留 500 条，文件超过 256 KB 时自动去重压缩。
 - 托盘菜单：打开、搜索历史、设置、开机自启、退出；单实例运行。
 - 命令行：`python qt.py 刚度` 直接打印；`python qt.py --copy 苹果` 翻译并写入剪贴板（供脚本调用）。
 
 ## 环境
 
 - Windows 10/11，Python 3.10+（本机用 `C:\ProgramData\anaconda3\python.exe`，3.13）。
-- 依赖：`PyQt5`、`pywin32`、`openai`。
+- 依赖只有 `PyQt5`（HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
 - 有可用的 OpenAI 兼容翻译接口；默认走 DashScope，需要自己的 API Key。
 
 ```bat
@@ -61,39 +71,48 @@ pythonw qt.py
 | `Shift+Enter` | 复制但不隐藏 |
 | `↑` / `↓` | 在历史或候选间移动 |
 | `Esc` | 隐藏 |
-| `1` / `2` / `3` | 复制第 1/2/3 个候选（输入框为空时） |
+| `1` / `2` / `3` | 结果列表显示时复制第 1/2/3 个候选；输入框有选区时不拦截，方便直接重打新词 |
 
 ## 配置与数据
 
 全部在 `%APPDATA%\QuickTranslate\`：
 
-- `config.json`：服务商、Key、模型、热键、开机自启
-- `history.jsonl`：搜索历史，一行一条，最多 500 条
+- `config.json`：服务商、Key、模型、热键、开机自启、备用服务商（`fallback`）、自定义模型列表（`custom_models`）
+- `history.jsonl`：搜索历史，一行一条，最多 500 条；文件超过 256 KB 自动按查询去重压缩
 - `detail_cache.json`：详情缓存，24 小时过期
 - `app.log`：错误日志（仅记录异常，不记录 Key）
 
 换电脑或重装，复制 `config.json` 即可。
+
+自定义接口要切换多个模型时，在 `config.json` 里加：
+
+```json
+"custom_models": ["your-model-a", "your-model-b"]
+```
+
+这些模型会出现在输入框右侧的模型菜单里。
 
 ## 打包 exe（可选）
 
 源码形态不依赖打包。若要单文件 exe：
 
 ```bat
-pip install pyinstaller
+pip install PyQt5 pyinstaller
 pyinstaller -F -w --add-data "assets;assets" -i assets\icon.ico -n QuickTranslate qt.py
 ```
 
-`-w` 去掉控制台；生成的 `dist\QuickTranslate.exe` 可直接双击，开机自启里指向它即可。
+`-w` 去掉控制台；生成的 `dist\QuickTranslate.exe` 可直接双击。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
 
-> **conda 用户注意**：anaconda 自带的 PyQt5 用的是改名后的 `Qt5Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt5 pywin32 openai pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
+> **conda 用户注意**：anaconda 自带的 PyQt5 用的是改名后的 `Qt5Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt5 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
 
 ## 常见问题
 
 - **提示「API Key 无效或未授权（401）」**：Key 填错、过期，或 Base URL 与服务商不匹配。
-- **请求超时**：默认 25 秒；代理不稳定时在设置里换模型或检查 `HTTP_PROXY` / `HTTPS_PROXY`。
+- **请求超时**：默认 15 秒；代理不稳定时在设置里换模型，或检查 `HTTP_PROXY` / `HTTPS_PROXY`。
 - **热键没反应**：`Alt+Q` 被其他软件占用时，改 `config.json` 里的 `hotkey`（如 `ctrl+alt+q`），重启程序。
 - **窗口模糊**：程序已开启高 DPI 适配；若外接屏缩放不同，注销重进一次让 Qt 重新取 DPI。
 - **详情没有音标**：模型偶尔不返回 IPA，属已知限制，不影响其他字段。
+- **开机自启勾了但没生效**：打包版会写一个指向 exe 的启动脚本；把 exe 移走或改名后，重新勾选一次即可。
 
 ## 文件
 

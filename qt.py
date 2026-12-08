@@ -639,7 +639,7 @@ def set_autostart(enabled):
         target = (
             str(Path(sys.executable).resolve())
             if FROZEN
-            else str(BASE_DIR / "start.vbs")
+            else str(APP_DIR / "start.vbs")
         )
         content = (
             'CreateObject("WScript.Shell").Run """%s""", 0, False\r\n'

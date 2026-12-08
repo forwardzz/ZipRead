@@ -339,3 +339,42 @@ def test_parse_domain_prefix(raw, domain, body, hit):
 def test_domain_prefix_only_leaves_empty_body():
     domain, body, hit = qt.parse_domain_prefix("/ac   ")
     assert domain == "academic" and body == "" and hit is True
+
+
+# ---------------------------------------------------------------- F8 选中即译
+
+def test_parse_hotkey_alt_w():
+    assert qt.parse_hotkey("Alt+W") == (qt.MOD_ALT, ord("W"))
+
+
+def test_clipboard_snapshot_restore_roundtrip(qapp):
+    from PyQt5.QtWidgets import QApplication
+
+    cb = QApplication.clipboard()
+    cb.setText("before")
+    snap = qt.snapshot_clipboard()
+    cb.setText("after")
+    qt.restore_clipboard(snap)
+    assert cb.text() == "before"
+
+
+def test_capture_selection_detects_clipboard_change(qapp, monkeypatch):
+    from PyQt5.QtWidgets import QApplication
+
+    cb = QApplication.clipboard()
+    cb.setText("old")
+    monkeypatch.setattr(qt, "send_copy_shortcut", lambda: cb.setText("selected"))
+    text, snap = qt.capture_selection(timeout=0.1)
+    assert text == "selected"
+    qt.restore_clipboard(snap)
+    assert cb.text() == "old"
+
+
+def test_capture_selection_no_change_returns_empty(qapp, monkeypatch):
+    from PyQt5.QtWidgets import QApplication
+
+    QApplication.clipboard().setText("same")
+    monkeypatch.setattr(qt, "send_copy_shortcut", lambda: None)
+    text, snap = qt.capture_selection(timeout=0.05)
+    assert text == ""
+    assert snap

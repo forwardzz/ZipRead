@@ -196,3 +196,58 @@ def test_window_plain_slash_path_stays_general(win, monkeypatch):
     calls = _install_fake_worker(monkeypatch)
     win.translate("/etc/hosts")
     assert calls == [{"text": "/etc/hosts", "domain": "general", "force": False}]
+
+
+# ---------------------------------------------------------------- F8 选中即译
+
+def test_settings_writes_selection_hotkey(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({"api_key": "sk"}))
+    dlg.sel_hotkey.setText("Ctrl+Alt+E")
+    assert dlg.build_config()["hotkey_selection"] == "Ctrl+Alt+E"
+    dlg.deleteLater()
+
+
+def test_settings_rejects_duplicate_hotkeys(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({"api_key": "sk"}))
+    dlg.hotkey.setText("Alt+W")
+    dlg.sel_hotkey.setText("Alt+W")
+    dlg._save()
+    assert dlg.result() == 0
+    assert "不能相同" in dlg.status.text()
+    dlg.deleteLater()
+
+
+def test_window_selection_translate_fills_and_requests(win, monkeypatch):
+    calls = _install_fake_worker(monkeypatch)
+    monkeypatch.setattr(qt, "capture_selection",
+                        lambda: ("fallback", [("text/plain", b"old")]))
+    monkeypatch.setattr(win, "_restore_selection_clipboard", lambda *args: None)
+    win.selection_translate()
+    assert calls == [{"text": "fallback", "domain": "general", "force": False}]
+    assert win.input.text() == "fallback"
+    assert win.isVisible() is True
+
+
+def test_window_selection_translate_without_text(win, monkeypatch):
+    calls = _install_fake_worker(monkeypatch)
+    monkeypatch.setattr(qt, "capture_selection", lambda: ("   ", []))
+    win.selection_translate()
+    assert calls == []
+    assert win.input.text() == ""
+    assert win.mode == "history"
+
+
+def test_window_apply_config_registers_selection_hotkey(win, monkeypatch):
+    calls = []
+
+    def fake_register(combo, hotkey_id=qt.HOTKEY_ID):
+        calls.append((combo, hotkey_id))
+        return True
+
+    monkeypatch.setattr(qt, "register_hotkey", fake_register)
+    cfg = dict(win.cfg)
+    cfg["hotkey"] = "Ctrl+Alt+Q"
+    cfg["hotkey_selection"] = "Ctrl+Alt+E"
+    win.apply_config(cfg)
+    assert ("Ctrl+Alt+Q", qt.HOTKEY_ID) in calls
+    assert ("Ctrl+Alt+E", qt.SELECTION_HOTKEY_ID) in calls

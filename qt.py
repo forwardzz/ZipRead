@@ -28,6 +28,7 @@ from pathlib import Path
 
 from PyQt5.QtCore import (
     Qt, QPoint, QTimer, QThread, pyqtSignal, QAbstractNativeEventFilter, QEvent, QSize,
+    QMimeData, QByteArray,
 )
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtGui import QIcon, QFont, QColor, QPainter, QPixmap, QCursor
@@ -42,6 +43,7 @@ APP_NAME = "QuickTranslate"
 APP_VERSION = "1.0.1"
 WINDOW_W = 520
 HOTKEY_ID = 0x51A7
+SELECTION_HOTKEY_ID = 0x51A8
 SERVER_NAME = "QuickTranslate-" + (os.environ.get("USERNAME") or "user")
 
 _data_override = os.environ.get("QT_DATA_DIR")
@@ -112,6 +114,7 @@ DEFAULT_CONFIG = {
     "params": {"enable_thinking": False},
     "extra_headers": {},
     "hotkey": "Alt+Q",
+    "hotkey_selection": "Alt+W",
     "custom_models": [],
     "max_candidates": 3,
     "timeout": 15,
@@ -782,6 +785,70 @@ def copy_to_clipboard(text):
         u32.CloseClipboard()
 
 
+# ---------------------------------------------------------------- 选中即译
+
+VK_MENU = 0x12
+VK_CONTROL = 0x11
+KEYEVENTF_KEYUP = 0x0002
+
+
+def snapshot_clipboard():
+    """把剪贴板所有格式读进内存，供 Ctrl+C 后原样还原。"""
+    snap = []
+    try:
+        mime = QApplication.clipboard().mimeData()
+        if mime is None:
+            return snap
+        for fmt in mime.formats():
+            snap.append((str(fmt), bytes(mime.data(fmt))))
+    except Exception as e:
+        log("剪贴板快照失败：%s" % e)
+    return snap
+
+
+def restore_clipboard(snapshot):
+    try:
+        md = QMimeData()
+        for fmt, data in snapshot:
+            md.setData(fmt, QByteArray(data))
+        QApplication.clipboard().setMimeData(md)
+    except Exception as e:
+        log("剪贴板还原失败：%s" % e)
+
+
+def send_copy_shortcut():
+    """向前台窗口发 Ctrl+C；先松开 Alt，避免变成 Alt+Ctrl+C。"""
+    u32 = ctypes.windll.user32
+    u32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
+    time.sleep(0.02)
+    u32.keybd_event(VK_CONTROL, 0, 0, 0)
+    u32.keybd_event(ord("C"), 0, 0, 0)
+    time.sleep(0.02)
+    u32.keybd_event(ord("C"), 0, KEYEVENTF_KEYUP, 0)
+    u32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+
+
+def capture_selection(timeout=0.35):
+    """抓当前选中文本，返回 (文本, 剪贴板快照)。
+
+    剪贴板文本没变化就视为没选中；调用方负责稍后还原快照。
+    """
+    cb = QApplication.clipboard()
+    before_text = cb.text()
+    snapshot = snapshot_clipboard()
+    send_copy_shortcut()
+    deadline = time.monotonic() + timeout
+    text = before_text
+    while time.monotonic() < deadline:
+        text = cb.text()
+        if text != before_text:
+            break
+        time.sleep(0.02)
+    if text == before_text:
+        return "", snapshot
+    return text, snapshot
+
+
 # ---------------------------------------------------------------- 热键与自启
 
 MOD_ALT = 0x0001
@@ -816,24 +883,24 @@ def parse_hotkey(combo):
     return mods, vk
 
 
-def unregister_hotkey():
+def unregister_hotkey(hotkey_id=HOTKEY_ID):
     u32 = ctypes.windll.user32
     u32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]
     u32.UnregisterHotKey.restype = ctypes.c_bool
     try:
-        u32.UnregisterHotKey(None, HOTKEY_ID)
+        u32.UnregisterHotKey(None, hotkey_id)
     except Exception:
         pass
 
 
-def register_hotkey(combo):
+def register_hotkey(combo, hotkey_id=HOTKEY_ID):
     mods, vk = parse_hotkey(combo)
     u32 = ctypes.windll.user32
     u32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
     u32.RegisterHotKey.restype = ctypes.c_bool
-    unregister_hotkey()
+    unregister_hotkey(hotkey_id)
     # MOD_NOREPEAT：按住热键时不重复触发
-    return bool(u32.RegisterHotKey(None, HOTKEY_ID, mods | 0x4000, vk))
+    return bool(u32.RegisterHotKey(None, hotkey_id, mods | 0x4000, vk))
 
 
 class _MSG(ctypes.Structure):
@@ -848,9 +915,10 @@ class _MSG(ctypes.Structure):
 
 
 class HotkeyFilter(QAbstractNativeEventFilter):
-    def __init__(self, callback):
+    def __init__(self, callback, selection_callback=None):
         super().__init__()
         self.callback = callback
+        self.selection_callback = selection_callback
 
     def nativeEventFilter(self, eventType, message):
         try:
@@ -858,9 +926,14 @@ class HotkeyFilter(QAbstractNativeEventFilter):
             et = bytes(eventType).decode("ascii", "ignore")
             if et in ("windows_generic_MSG", "windows_dispatcher_MSG"):
                 msg = _MSG.from_address(int(message))
-                if msg.message == 0x0312 and int(msg.wParam) == HOTKEY_ID:
-                    self.callback()
-                    return True, 0
+                if msg.message == 0x0312:
+                    hotkey_id = int(msg.wParam)
+                    if hotkey_id == HOTKEY_ID:
+                        self.callback()
+                        return True, 0
+                    if hotkey_id == SELECTION_HOTKEY_ID and self.selection_callback:
+                        self.selection_callback()
+                        return True, 0
         except Exception as e:
             log("nativeEventFilter 异常：%s" % e)
         return False, 0
@@ -1040,6 +1113,8 @@ class SettingsDialog(QDialog):
 
         self.hotkey = QLineEdit(self.cfg.get("hotkey") or "Alt+Q")
         self.hotkey.setPlaceholderText("Alt+Q，支持 Ctrl/Shift/Win 组合")
+        self.sel_hotkey = QLineEdit(self.cfg.get("hotkey_selection") or "Alt+W")
+        self.sel_hotkey.setPlaceholderText("Alt+W，选中文本后按此键")
         self.timeout_spin = QSpinBox()
         self.timeout_spin.setRange(3, 120)
         self.timeout_spin.setSuffix(" 秒")
@@ -1064,6 +1139,7 @@ class SettingsDialog(QDialog):
         self.fb_enabled.setChecked(bool(fb.get("enabled")))
 
         adv_form.addRow("呼出热键", self.hotkey)
+        adv_form.addRow("选中即译", self.sel_hotkey)
         adv_form.addRow("请求超时", self.timeout_spin)
         adv_form.addRow("候选数", self.cand_spin)
         adv_form.addRow("", self.fb_enabled)
@@ -1150,6 +1226,8 @@ class SettingsDialog(QDialog):
         cfg["extra_headers"] = headers
 
         cfg["hotkey"] = (self.hotkey.text() or "").strip() or "Alt+Q"
+        cfg["hotkey_selection"] = (
+            (self.sel_hotkey.text() or "").strip() or "Alt+W")
         cfg["timeout"] = int(self.timeout_spin.value())
         cfg["max_candidates"] = int(self.cand_spin.value())
 
@@ -1235,9 +1313,13 @@ class SettingsDialog(QDialog):
             self._set_status("Base URL 和模型不能为空", False)
             return
         try:
-            parse_hotkey(self.hotkey.text())
+            primary = parse_hotkey(self.hotkey.text())
+            selection = parse_hotkey(self.sel_hotkey.text())
         except ValueError as e:
             self._set_status(str(e), False)
+            return
+        if primary == selection:
+            self._set_status("呼出热键和选中即译热键不能相同", False)
             return
         if self.fb_enabled.isChecked():
             if not (self.fb_key.text().strip() and self.fb_base.text().strip()
@@ -1496,6 +1578,8 @@ class MainWindow(QWidget):
         self._drag_pos = None
         self._active_hotkey = self.cfg.get("hotkey", "Alt+Q")
         self._hotkey_ok = False
+        self._active_selection_hotkey = self.cfg.get("hotkey_selection", "Alt+W")
+        self._selection_hotkey_ok = False
         self._history = load_history()
         self._cache = load_detail_cache()
 
@@ -1812,15 +1896,35 @@ class MainWindow(QWidget):
                 log("热键注册异常 %s：%s" % (combo, e))
         if not self._hotkey_ok:
             log("热键全部注册失败")
+        self._register_selection_hotkey()
         if not hasattr(self, "_filter"):
-            self._filter = HotkeyFilter(self.toggle_window)
+            self._filter = HotkeyFilter(self.toggle_window,
+                                        self.selection_translate)
             QApplication.instance().installNativeEventFilter(self._filter)
         self._update_tray_tooltip()
+
+    def _register_selection_hotkey(self):
+        self._active_selection_hotkey = self.cfg.get("hotkey_selection", "Alt+W")
+        self._selection_hotkey_ok = False
+        if self._active_selection_hotkey == self._active_hotkey:
+            log("选中即译热键与呼出热键相同，跳过注册")
+            return
+        try:
+            if register_hotkey(self._active_selection_hotkey, SELECTION_HOTKEY_ID):
+                self._selection_hotkey_ok = True
+        except Exception as e:
+            log("选中即译热键注册异常 %s：%s"
+                % (self._active_selection_hotkey, e))
+        if not self._selection_hotkey_ok:
+            log("选中即译热键注册失败：%s" % self._active_selection_hotkey)
 
     def _update_tray_tooltip(self):
         if hasattr(self, "tray"):
             suffix = self._active_hotkey if self._hotkey_ok else "热键不可用"
-            self.tray.setToolTip("%s · %s 呼出" % (APP_NAME, suffix))
+            tip = "%s · %s 呼出" % (APP_NAME, suffix)
+            if self._selection_hotkey_ok:
+                tip += " · %s 选中即译" % self._active_selection_hotkey
+            self.tray.setToolTip(tip)
         if hasattr(self, "act_open"):
             label = self._active_hotkey if self._hotkey_ok else "热键不可用"
             self.act_open.setText("打开 / 关闭（%s）" % label)
@@ -1860,6 +1964,39 @@ class MainWindow(QWidget):
         self.activateWindow()
         self.input.setFocus()
         QTimer.singleShot(20, self._force_foreground)
+
+    def selection_translate(self):
+        """Alt+W：抓当前选中文本 → 弹窗自动翻译；取不到就退回空输入框。"""
+        if self._modal_active():
+            return
+        raw_text, snapshot = "", None
+        try:
+            raw_text, snapshot = capture_selection()
+        except Exception as e:
+            log("抓取选中文本失败：%s" % e)
+        text = (raw_text or "").strip()
+        self.summon()
+        if not text:
+            if raw_text and snapshot is not None:
+                self._restore_selection_clipboard(snapshot, raw_text)
+            return
+        self._filling = True
+        self.input.setText(text)
+        self._filling = False
+        self.input.setCursorPosition(len(text))
+        self.translate(text)
+        if snapshot is not None:
+            QTimer.singleShot(
+                500,
+                lambda: self._restore_selection_clipboard(snapshot, raw_text))
+
+    def _restore_selection_clipboard(self, snapshot, captured):
+        try:
+            # 500 ms 内用户若已复制新内容，就不要用旧快照盖掉
+            if QApplication.clipboard().text() == captured:
+                restore_clipboard(snapshot)
+        except Exception as e:
+            log("还原剪贴板失败：%s" % e)
 
     def _force_foreground(self, tries=3):
         hwnd = wt.HWND(int(self.winId()))

@@ -65,3 +65,12 @@ winget validate --manifest packaging\winget
 
 - 自动更新、Microsoft Store 上架不在计划内。
 - 界面多语言（除中英 README）不在本次范围。
+
+
+## 六、交付后修复（2026-12-08）
+
+- **现象**：双击 `start.vbs` 后按 `Alt+Q` 无效，进程随后消失。
+- **根因**：`MainWindow` 重写了 `nativeEvent()` 并在末尾调用 `super().nativeEvent(...)`；PyQt6 6.11/6.12 在真实 Windows 平台首次 `show()` 时于 `QtCore.pyd` 触发访问违例（事件日志 `0xC0000005` / `0xC000041D`），进程直接崩溃。offscreen 测试不复现，所以此前未暴露。
+- **修复**：删除该重写；系统主题监听移到已有的 `HotkeyFilter`（`WM_SETTINGCHANGE` → 延后 `apply_theme`），热键回调也改为 `QTimer.singleShot(0, ...)` 延后执行。
+- **附带**：配置热键被旧实例短暂占用时会先回退，3 秒后自动重试抢回；`app.log` 现在记录实际注册的热键。
+- **回归**：新增 3 个用例（禁止重写 `nativeEvent`、过滤器延后回调、回退后重试），双环境 102 passed；真实 `start.vbs` + `Alt+Q` 已验证窗口弹出并置前，`Alt+W` 不再崩溃。

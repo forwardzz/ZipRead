@@ -413,3 +413,39 @@ def test_local_ollama_allows_empty_key(monkeypatch):
     dlg.key.setText("")
     assert dlg.build_config()["api_key"] == ""
     dlg.deleteLater()
+
+
+def test_mainwindow_does_not_override_native_event():
+    """Qt 6 + PyQt6 下重写 nativeEvent 再调 super() 会让真实平台的 show() 崩溃。"""
+    assert "nativeEvent" not in vars(qt.MainWindow)
+
+
+def test_hotkey_filter_defers_callback(qapp):
+    import ctypes
+
+    calls = []
+    filt = qt.HotkeyFilter(lambda: calls.append("show"))
+    msg = qt._MSG()
+    msg.message = 0x0312
+    msg.wParam = qt.HOTKEY_ID
+    handled, _ = filt.nativeEventFilter(b"windows_generic_MSG", ctypes.addressof(msg))
+    assert handled is True
+    assert calls == []
+    qapp.processEvents()
+    assert calls == ["show"]
+
+
+def test_hotkey_fallback_retries_preferred(win, monkeypatch):
+    seen = []
+
+    def fake_register(combo, hotkey_id=qt.HOTKEY_ID):
+        seen.append(combo)
+        return combo == "Alt+Q"
+
+    monkeypatch.setattr(qt, "register_hotkey", fake_register)
+    win.cfg["hotkey"] = "Alt+Q"
+    win._active_hotkey = "Ctrl+Alt+Q"
+    win._hotkey_ok = True
+    win._retry_hotkey()
+    assert seen == ["Alt+Q"]
+    assert win._active_hotkey == "Alt+Q"

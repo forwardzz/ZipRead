@@ -1353,10 +1353,11 @@ class _MSG(ctypes.Structure):
 
 
 class HotkeyFilter(QAbstractNativeEventFilter):
-    def __init__(self, callback, selection_callback=None):
+    def __init__(self, callback, selection_callback=None, theme_callback=None):
         super().__init__()
         self.callback = callback
         self.selection_callback = selection_callback
+        self.theme_callback = theme_callback
 
     def nativeEventFilter(self, eventType, message):
         try:
@@ -1364,13 +1365,18 @@ class HotkeyFilter(QAbstractNativeEventFilter):
             et = bytes(eventType).decode("ascii", "ignore")
             if et in ("windows_generic_MSG", "windows_dispatcher_MSG"):
                 msg = _MSG.from_address(int(message))
+                if msg.message == 0x001A and self.theme_callback is not None:
+                    # WM_SETTINGCHANGE：系统主题/强调色变化，延后重绘
+                    QTimer.singleShot(250, self.theme_callback)
                 if msg.message == 0x0312:
                     hotkey_id = int(msg.wParam)
+                    # 回调会 show()/建原生窗口，延后到下一轮事件循环，
+                    # 避免在原生消息过滤期间重入 Qt 事件循环。
                     if hotkey_id == HOTKEY_ID:
-                        self.callback()
+                        QTimer.singleShot(0, self.callback)
                         return True, 0
                     if hotkey_id == SELECTION_HOTKEY_ID and self.selection_callback:
-                        self.selection_callback()
+                        QTimer.singleShot(0, self.selection_callback)
                         return True, 0
         except Exception as e:
             log("nativeEventFilter 异常：%s" % e)
@@ -2073,6 +2079,7 @@ class MainWindow(QWidget):
         self._drag_pos = None
         self._active_hotkey = self.cfg.get("hotkey", "Alt+Q")
         self._hotkey_ok = False
+        self._hotkey_retry = 0
         self._active_selection_hotkey = self.cfg.get("hotkey_selection", "Alt+W")
         self._selection_hotkey_ok = False
         self._history = load_history()
@@ -2220,17 +2227,6 @@ class MainWindow(QWidget):
         if getattr(self, "_model_popup", None) is not None:
             self._model_popup.setStyleSheet(popup_qss(t))
         self._update_hint()
-
-    def nativeEvent(self, eventType, message):
-        # 跟随系统：Windows 主题切换会广播 WM_SETTINGCHANGE
-        try:
-            if (self.cfg.get("appearance") or "system") == "system":
-                msg = wt.MSG.from_address(int(message))
-                if msg.message == 0x001A:
-                    QTimer.singleShot(250, self.apply_theme)
-        except Exception:
-            pass
-        return super().nativeEvent(eventType, message)
 
     def _model_entries(self):
         """当前可切换的模型配置；旧配置缺 models 时就地迁移一次。"""
@@ -2417,10 +2413,19 @@ class MainWindow(QWidget):
                 log("热键注册异常 %s：%s" % (combo, e))
         if not self._hotkey_ok:
             log("热键全部注册失败")
+        else:
+            log("热键已注册：%s" % self._active_hotkey)
+            if self._active_hotkey != self.cfg.get("hotkey", "Alt+Q"):
+                # 开机时旧实例可能还没释放热键，先回退，稍后自动抢回来
+                log("热键 %s 被占用，临时改用 %s"
+                    % (self.cfg.get("hotkey", "Alt+Q"), self._active_hotkey))
+                self._hotkey_retry = 0
+                QTimer.singleShot(3000, self._retry_hotkey)
         self._register_selection_hotkey()
         if not hasattr(self, "_filter"):
             self._filter = HotkeyFilter(self.toggle_window,
-                                        self.selection_translate)
+                                        self.selection_translate,
+                                        self.apply_theme)
             QApplication.instance().installNativeEventFilter(self._filter)
         self._update_tray_tooltip()
 
@@ -2438,6 +2443,25 @@ class MainWindow(QWidget):
                 % (self._active_selection_hotkey, e))
         if not self._selection_hotkey_ok:
             log("选中即译热键注册失败：%s" % self._active_selection_hotkey)
+
+    def _retry_hotkey(self):
+        """回退到备用热键后，重试用户配置的热键（旧实例退出需要时间）。"""
+        preferred = self.cfg.get("hotkey", "Alt+Q")
+        if self._active_hotkey == preferred or not self._hotkey_ok:
+            return
+        fallback = self._active_hotkey
+        try:
+            if register_hotkey(preferred):
+                self._active_hotkey = preferred
+                self._update_tray_tooltip()
+                log("热键 %s 已恢复" % preferred)
+                return
+        except Exception as e:
+            log("热键重试异常 %s：%s" % (preferred, e))
+        register_hotkey(fallback)
+        self._hotkey_retry = getattr(self, "_hotkey_retry", 0) + 1
+        if self._hotkey_retry < 3:
+            QTimer.singleShot(5000, self._retry_hotkey)
 
     def _update_tray_tooltip(self):
         if hasattr(self, "tray"):

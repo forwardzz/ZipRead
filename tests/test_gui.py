@@ -449,3 +449,61 @@ def test_hotkey_fallback_retries_preferred(win, monkeypatch):
     win._retry_hotkey()
     assert seen == ["Alt+Q"]
     assert win._active_hotkey == "Alt+Q"
+
+
+
+
+def _qt_modules():
+    import importlib
+
+    prefix = "PyQt6" if qt.QApplication.__module__.startswith("PyQt6") else "PyQt5"
+    return (importlib.import_module(prefix + ".QtCore"),
+            importlib.import_module(prefix + ".QtGui"))
+
+
+def _mouse_event(kind, local, global_, button=None, buttons=None):
+    QtCore, QtGui = _qt_modules()
+    mods = getattr(QtCore.Qt, "KeyboardModifier", QtCore.Qt).NoModifier
+    lb = getattr(QtCore.Qt, "MouseButton", QtCore.Qt).LeftButton
+    return QtGui.QMouseEvent(kind, QtCore.QPointF(*local), QtCore.QPointF(*global_),
+                             button or lb, buttons or lb, mods), lb
+
+
+def _event_types():
+    QtCore, _QtGui = _qt_modules()
+    ev = getattr(QtCore.QEvent, "Type", QtCore.QEvent)
+    return ev.MouseButtonPress, ev.MouseMove, ev.MouseButtonRelease
+
+
+def test_drag_moves_window(win, qapp):
+    press_t, move_t, release_t = _event_types()
+    win.show()
+    qapp.processEvents()
+    start = (win.x(), win.y())
+    press, lb = _mouse_event(press_t, (20, 20), (start[0] + 20, start[1] + 20))
+    win.mousePressEvent(press)
+    move, _ = _mouse_event(move_t, (50, 60), (start[0] + 50, start[1] + 60), lb, lb)
+    win.mouseMoveEvent(move)
+    assert (win.x(), win.y()) == (start[0] + 30, start[1] + 40)
+    release, _ = _mouse_event(release_t, (50, 60), (start[0] + 50, start[1] + 60), lb, None)
+    win.mouseReleaseEvent(release)
+    assert win._drag_pos is None
+
+
+def test_drag_requires_left_button(win):
+    QtCore, _QtGui = _qt_modules()
+    press_t, _move_t, _release_t = _event_types()
+    start = (win.x(), win.y())
+    right = getattr(QtCore.Qt, "MouseButton", QtCore.Qt).RightButton
+    press, _ = _mouse_event(press_t, (20, 20), (start[0] + 20, start[1] + 20), right, None)
+    win.mousePressEvent(press)
+    assert win._drag_pos is None
+
+
+def test_clamp_to_screen_keeps_window_visible(win, qapp):
+    win.adjust_height()
+    screen = qapp.primaryScreen().availableGeometry()
+    win.move(screen.left() + 20, screen.bottom() - 10)
+    win._clamp_to_screen()
+    assert win.y() + win.height() <= screen.bottom() - 8
+    assert win.x() >= screen.left() + 8

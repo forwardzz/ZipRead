@@ -2059,6 +2059,14 @@ class ModelPopup(QWidget):
         QTimer.singleShot(0, self.owner.open_settings)
 
 
+def _event_global_pos(event):
+    """鼠标事件的全局坐标：Qt6 用 globalPosition()，Qt5 用 globalPos()。"""
+    try:
+        return event.globalPosition().toPoint()
+    except AttributeError:
+        return event.globalPos()
+
+
 class MainWindow(QWidget):
     def __init__(self, cfg):
         super().__init__()
@@ -2610,6 +2618,41 @@ class MainWindow(QWidget):
         y = max(geo.top() + 8, min(y, geo.bottom() - h - 8))
         self.move(x, y)
 
+    def _clamp_to_screen(self):
+        """展开详情后窗口变高，靠近屏幕底部时上移，避免内容超出可用区域。"""
+        screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+        if screen is None:
+            return
+        geo = screen.availableGeometry()
+        w, h = self.width(), self.height()
+        x = max(geo.left() + 8, min(self.x(), geo.right() - w - 8))
+        y = max(geo.top() + 8, min(self.y(), geo.bottom() - h - 8))
+        if x != self.x() or y != self.y():
+            self.move(x, y)
+
+    # 空白处按住即可拖动窗口；输入框、按钮、列表等子控件会自己消费鼠标事件，
+    # 不会走到这里，所以不会影响选择文字和点击。
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_pos = _event_global_pos(event) - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None and event.buttons() & Qt.LeftButton:
+            self.move(_event_global_pos(event) - self._drag_pos)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._drag_pos is not None:
+            self._drag_pos = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     # ---------- 输入与列表
 
     def on_text_changed(self, text):
@@ -2869,6 +2912,7 @@ class MainWindow(QWidget):
         self.detail_btn.setEnabled(True)
         self.detail_btn.setText("收起")
         self.adjust_height()
+        self._clamp_to_screen()
 
     def _hide_detail(self):
         self.detail.hide()

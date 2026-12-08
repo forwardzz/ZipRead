@@ -507,3 +507,61 @@ def test_clamp_to_screen_keeps_window_visible(win, qapp):
     win._clamp_to_screen()
     assert win.y() + win.height() <= screen.bottom() - 8
     assert win.x() >= screen.left() + 8
+
+
+def _set_results(w, word, cands):
+    w.mode = "result"
+    w.result_query = word
+    w.candidates = list(cands)
+    w.list.clear()
+    for c in cands:
+        item = qt.QListWidgetItem(c)
+        item.setData(qt.Qt.UserRole, c)
+        item.setSizeHint(qt.QSize(0, 30))
+        w.list.addItem(item)
+    w.list.setCurrentRow(0)
+    w.list.show()
+
+
+def test_single_click_selects_instead_of_copying(win, qapp):
+    _set_results(win, "license", ["许可证", "执照", "许可"])
+    qapp.clipboard().setText("sentinel")
+    win.show()
+    win.list.setCurrentRow(1)
+    win.on_item_clicked(win.list.item(1))
+    assert win.list.currentRow() == 1
+    assert qapp.clipboard().text() == "sentinel"
+    assert win.isVisible()
+
+
+def test_double_click_copies_and_hides(win, qapp):
+    _set_results(win, "license", ["许可证", "执照", "许可"])
+    win.show()
+    win.on_item_double_clicked(win.list.item(2))
+    assert qapp.clipboard().text() == "许可"
+    assert not win.isVisible()
+
+
+def test_detail_uses_selected_candidate(win, qapp):
+    _set_results(win, "license", ["许可证", "执照", "许可"])
+    win.show()
+    win.list.setCurrentRow(1)
+    calls = []
+    win._request_detail = calls.append
+    win.on_detail()
+    assert calls == ["执照"]
+
+    win.detail.show()
+    win._detail_word = "许可证"
+    win.list.setCurrentRow(2)
+    win._sync_detail_to_selection()
+    assert calls == ["执照", "许可"]
+
+
+def test_detail_ignores_stale_response(win, qapp):
+    _set_results(win, "license", ["许可证", "执照", "许可"])
+    win.list.setCurrentRow(1)
+    win._detail_req = 3
+    win._detail_data = None
+    win._on_detail_done(3, {"senses": ["旧结果"]}, "m", "许可证")
+    assert win._detail_data is None

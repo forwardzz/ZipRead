@@ -2094,6 +2094,8 @@ class MainWindow(QWidget):
         self._cache = load_detail_cache()
         self._dark = resolve_dark(self.cfg)
         self._detail_data = None
+        self._detail_word = ""
+        self._detail_pending = ""
 
         self.setWindowTitle(APP_NAME)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -2185,6 +2187,11 @@ class MainWindow(QWidget):
         self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.list.setSpacing(0)
         self.list.itemClicked.connect(self.on_item_clicked)
+        self.list.itemDoubleClicked.connect(self.on_item_double_clicked)
+        self.list.currentRowChanged.connect(self._on_row_changed)
+        self._detail_timer = QTimer(self)
+        self._detail_timer.setSingleShot(True)
+        self._detail_timer.timeout.connect(self._sync_detail_to_selection)
         self.list.hide()
         inner.addWidget(self.list)
 
@@ -2220,7 +2227,8 @@ class MainWindow(QWidget):
         self.detail.setStyleSheet(detail_qss(t))
         if self._detail_data:
             self.detail.setHtml(build_detail_html(
-                self._detail_data, self.result_query or "", self._dark))
+                self._detail_data, self._detail_word or self.result_query or "",
+                self._dark))
         app = QApplication.instance()
         if app is not None:
             app.setPalette(app_palette(t))
@@ -2847,22 +2855,37 @@ class MainWindow(QWidget):
 
     # ---------- 详情
 
+    def detail_word(self):
+        """详情当前指向的词：结果模式下取选中的候选，否则取查询词。"""
+        if self.mode == "result" and self.list.count():
+            item = self.list.currentItem()
+            if item is not None:
+                text = item.text().strip()
+                if text:
+                    return text
+        return self.result_query or ""
+
     def on_detail(self):
         if self.mode != "result" or not self.result_query:
             return
-        if self.detail.isVisible():
+        word = self.detail_word()
+        if self.detail.isVisible() and self._detail_word == word:
             self._hide_detail()
             self.adjust_height()
             return
-        key = "%s|%s" % (self.cfg.get("model", ""), self.result_query)
+        self._request_detail(word)
+
+    def _request_detail(self, word):
+        self._detail_timer.stop()
+        self._detail_pending = word
+        key = "%s|%s" % (self.cfg.get("model", ""), word)
         cached = get_cached_detail(self._cache, key)
         if cached:
-            self._render_detail(cached)
+            self._render_detail(cached, word)
             return
 
         self._detail_req += 1
         rid = self._detail_req
-        word = self.result_query
         self.detail_btn.setEnabled(False)
         self.detail_btn.setText("加载中")
         worker = DetailWorker(copy.deepcopy(self.cfg), word)
@@ -2873,19 +2896,36 @@ class MainWindow(QWidget):
         worker.finished.connect(lambda worker=worker: self._cleanup_detail_worker(worker))
         worker.start()
 
-    def _on_detail_done(self, rid, data, model, word):
-        if rid != self._detail_req or word != self.result_query:
+    def _on_row_changed(self, _row):
+        if self.mode != "result" or not self.detail.isVisible():
             return
+        if self.detail_word() != self._detail_word:
+            self._detail_timer.start(220)
+
+    def _sync_detail_to_selection(self):
+        if self.mode != "result" or not self.detail.isVisible():
+            return
+        word = self.detail_word()
+        if word and word != self._detail_word and word != self._detail_pending:
+            self._request_detail(word)
+
+    def _on_detail_done(self, rid, data, model, word):
+        if rid != self._detail_req or word != self.detail_word():
+            return
+        if word == self._detail_pending:
+            self._detail_pending = ""
         key = "%s|%s" % (model, word)
         self._cache[key] = {"ts": time.time(), "data": data}
         save_detail_cache(self._cache)
-        self._render_detail(data)
+        self._render_detail(data, word)
 
     def _on_detail_fail(self, rid, err, word=None):
         if rid != self._detail_req:
             return
-        if word is not None and word != self.result_query:
+        if word is not None and word != self.detail_word():
             return
+        if word == self._detail_pending:
+            self._detail_pending = ""
         self.detail_btn.setEnabled(True)
         self.detail_btn.setText("详情")
         self._toast("详情失败：%s" % err[:80], "#C0392B")
@@ -2904,10 +2944,11 @@ class MainWindow(QWidget):
         if raw.startswith("say:"):
             speak_word(urllib.parse.unquote(raw[4:]))
 
-    def _render_detail(self, data):
+    def _render_detail(self, data, word=""):
         self._detail_data = data
+        self._detail_word = word or self.result_query or ""
         self.detail.setHtml(build_detail_html(
-            data, self.result_query or "", self._dark))
+            data, self._detail_word, self._dark))
         self.detail.show()
         self.detail_btn.setEnabled(True)
         self.detail_btn.setText("收起")
@@ -2918,6 +2959,8 @@ class MainWindow(QWidget):
         self.detail.hide()
         self.detail.clear()
         self.detail_btn.setText("详情")
+        self._detail_word = ""
+        self._detail_pending = ""
 
     # ---------- 交互
 
@@ -2990,14 +3033,17 @@ class MainWindow(QWidget):
             self._toast("已复制", "#1E8E3E")
 
     def on_item_clicked(self, item):
-        if self.mode == "result":
-            idx = self.list.row(item)
-            if 0 <= idx < len(self.candidates):
-                self.copy_text(self.candidates[idx], hide=True)
-        elif self.mode == "history":
+        if self.mode == "history":
             q = item.data(Qt.UserRole)
             if q:
                 self._fill_and_translate(q)
+
+    def on_item_double_clicked(self, item):
+        if self.mode != "result":
+            return
+        idx = self.list.row(item)
+        if 0 <= idx < len(self.candidates):
+            self.copy_text(self.candidates[idx], hide=True)
 
     def _toast(self, msg, color):
         self.hint.setText(msg)
@@ -3014,7 +3060,7 @@ class MainWindow(QWidget):
         if self.mode == "loading":
             text = "翻译中…"
         elif self.mode == "result":
-            text = "Enter 复制 · 1/2/3 选行 · 详情 · Esc 关闭"
+            text = "Enter 复制 · 点击选行 · 双击复制 · 详情 · Esc 关闭"
         elif self.mode == "error":
             text = "Enter 重试 · Esc 关闭"
         else:

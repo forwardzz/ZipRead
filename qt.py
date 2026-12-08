@@ -11,6 +11,7 @@
 """
 
 import copy
+import base64
 import ctypes
 import ctypes.wintypes as wt
 import datetime as _dt
@@ -210,6 +211,103 @@ _BG_WORKERS = set()
 
 # ---------------------------------------------------------------- 配置
 
+# API Key 用 Windows DPAPI 加密后存为 dpapi:<base64>。
+# DPAPI 绑定当前用户 + 当前机器：换机/换用户解密失败时降级为「未配置」，
+# 绝不抛异常，也绝不回落成明文。
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+CRYPTPROTECT_UI_FORBIDDEN = 0x01
+
+
+def _blob_from_bytes(data):
+    buf = ctypes.create_string_buffer(data, len(data))
+    return _DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+
+def _dpapi_protect(data):
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    blob_in, _keep = _blob_from_bytes(data)
+    blob_out = _DATA_BLOB()
+    ok = crypt32.CryptProtectData(
+        ctypes.byref(blob_in), None, None, None, None,
+        CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out),
+    )
+    if not ok:
+        raise ctypes.WinError()
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def _dpapi_unprotect(data):
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    blob_in, _keep = _blob_from_bytes(data)
+    blob_out = _DATA_BLOB()
+    ok = crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in), None, None, None, None,
+        CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(blob_out),
+    )
+    if not ok:
+        raise ctypes.WinError()
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def is_encrypted_secret(value):
+    return isinstance(value, str) and value.startswith("dpapi:")
+
+
+def encrypt_secret(plain):
+    """明文 → dpapi:<base64>；已经是密文则原样返回；空值返回空串。"""
+    if not plain:
+        return ""
+    if is_encrypted_secret(plain):
+        return plain
+    token = base64.b64encode(_dpapi_protect(plain.encode("utf-8"))).decode("ascii")
+    return "dpapi:" + token
+
+
+def decrypt_secret(value):
+    """密文 → 明文；明文原样返回；解密失败返回 None（调用方降级为未配置）。"""
+    if not value:
+        return ""
+    if not is_encrypted_secret(value):
+        return value
+    try:
+        raw = base64.b64decode(value[len("dpapi:"):], validate=True)
+        return _dpapi_unprotect(raw).decode("utf-8")
+    except Exception as e:
+        log("API Key 解密失败（可能换机或换用户）：%s" % e)
+        return None
+
+
+def _public_config(cfg):
+    """去掉运行时私有字段（下划线开头），只写用户配置。"""
+    return {k: v for k, v in cfg.items() if not str(k).startswith("_")}
+
+
+def _needs_key_migration(raw):
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("api_key") and not is_encrypted_secret(raw.get("api_key")):
+        return True
+    fb = raw.get("fallback")
+    return bool(isinstance(fb, dict) and fb.get("api_key")
+                and not is_encrypted_secret(fb.get("api_key")))
+
+
 def _merge_config(raw):
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if isinstance(raw, dict):
@@ -238,6 +336,32 @@ def load_config():
     if not (cfg.get("default_model") or "").strip():
         cfg["default_model"] = (cfg.get("model") or "").strip()
 
+    # 密文解密；失败则置空并打标记，由 GUI/CLI 提示重填
+    lost = []
+    plain = decrypt_secret(cfg.get("api_key") or "")
+    if plain is None:
+        cfg["api_key"] = ""
+        lost.append("主服务商")
+    else:
+        cfg["api_key"] = plain
+    fb = cfg.get("fallback") or {}
+    if isinstance(fb, dict) and fb.get("api_key"):
+        plain = decrypt_secret(fb["api_key"])
+        if plain is None:
+            fb["api_key"] = ""
+            lost.append("备用服务商")
+        else:
+            fb["api_key"] = plain
+    if lost:
+        cfg["_key_error"] = "API Key 需重新填写（原 Key 可能来自另一台电脑）：%s" % "、".join(lost)
+
+    if _needs_key_migration(raw):
+        try:
+            save_config(cfg)
+            log("已将明文 API Key 迁移为 DPAPI 密文")
+        except Exception as e:
+            log("API Key 迁移失败：%s" % e)
+
     env_map = {
         "QT_API_KEY": "api_key",
         "QT_BASE_URL": "base_url",
@@ -261,13 +385,21 @@ def load_config():
             cfg["extra_headers"] = json.loads(os.environ["QT_EXTRA_HEADERS"])
         except Exception:
             pass
+    if cfg.get("api_key"):
+        cfg.pop("_key_error", None)
     return cfg
 
 
 def save_config(cfg):
+    """写配置：API Key 一律 DPAPI 加密，运行时私有字段不落盘。"""
+    data = json.loads(json.dumps(_public_config(cfg)))
+    data["api_key"] = encrypt_secret(data.get("api_key") or "")
+    fb = data.get("fallback")
+    if isinstance(fb, dict):
+        fb["api_key"] = encrypt_secret(fb.get("api_key") or "")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(str(tmp), str(CONFIG_PATH))
 
 
@@ -893,6 +1025,8 @@ class SettingsDialog(QDialog):
         self.provider.currentIndexChanged.connect(self._on_provider_changed)
         self._sync_session_visibility()
         self._test_worker = None
+        if self.cfg.get("_key_error"):
+            self._set_status(self.cfg["_key_error"], False)
 
     def _on_provider_changed(self):
         key = self.provider.currentData()
@@ -2116,7 +2250,14 @@ class MainWindow(QWidget):
             self._present_dialog(dialog)
             if dialog.exec_() == QDialog.Accepted:
                 cfg = dialog.build_config()
-                save_config(cfg)
+                try:
+                    save_config(cfg)
+                except Exception as e:
+                    QMessageBox.warning(
+                        None, "保存失败",
+                        "API Key 加密失败，配置未写入：\n%s" % e,
+                    )
+                    return
                 self.apply_config(cfg)
                 if hasattr(self, "tray"):
                     self.tray.showMessage(APP_NAME, "设置已保存", QSystemTrayIcon.Information, 1500)
@@ -2235,6 +2376,8 @@ def cli_main(argv):
         print("输入中没有可翻译的字母或汉字", file=sys.stderr)
         return 0
     cfg = load_config()
+    if cfg.get("_key_error"):
+        print(cfg["_key_error"], file=sys.stderr)
     if not provider_chain(cfg):
         print("未配置 API Key。先运行 pythonw qt.py，在托盘菜单打开「设置」。", file=sys.stderr)
         return 2
@@ -2300,6 +2443,10 @@ def gui_main():
 
     app.aboutToQuit.connect(window.on_quit)
 
+    if cfg.get("_key_error"):
+        window.tray.showMessage(
+            APP_NAME, cfg["_key_error"], QSystemTrayIcon.Warning, 6000,
+        )
     if not provider_chain(cfg):
         QTimer.singleShot(500, window.open_settings)
 

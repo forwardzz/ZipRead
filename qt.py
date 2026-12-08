@@ -1,0 +1,2137 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""QuickTranslate —— Windows 全局热键中文速查翻译工具。
+
+用法：
+    pythonw qt.py               # 托盘常驻（无控制台）
+    python  qt.py 刚度           # 命令行直接翻译
+    python  qt.py --copy 刚度    # 翻译并把结果写入剪贴板
+
+配置与历史保存在 %APPDATA%\\QuickTranslate\\。
+"""
+
+import ctypes
+import ctypes.wintypes as wt
+import datetime as _dt
+import html
+import json
+import os
+import re
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from PyQt5.QtCore import (
+    Qt, QPoint, QTimer, QThread, pyqtSignal, QAbstractNativeEventFilter, QEvent, QSize,
+)
+from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+from PyQt5.QtGui import QIcon, QFont, QColor, QPainter, QPixmap, QCursor
+from PyQt5.QtWidgets import (
+    QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
+    QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
+    QGraphicsDropShadowEffect,
+)
+
+APP_NAME = "QuickTranslate"
+APP_VERSION = "1.0.0"
+WINDOW_W = 520
+HOTKEY_ID = 0x51A7
+SERVER_NAME = "QuickTranslate-" + (os.environ.get("USERNAME") or "user")
+
+DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
+CONFIG_PATH = DATA_DIR / "config.json"
+HISTORY_PATH = DATA_DIR / "history.jsonl"
+CACHE_PATH = DATA_DIR / "detail_cache.json"
+LOG_PATH = DATA_DIR / "app.log"
+STARTUP_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "Microsoft/Windows/Start Menu/Programs/Startup"
+STARTUP_FILE = STARTUP_DIR / (APP_NAME + ".vbs")
+BASE_DIR = Path(__file__).resolve().parent
+
+USAGE = """QuickTranslate %s
+
+  pythonw qt.py                 启动托盘常驻
+  python  qt.py <中文>          命令行翻译
+  python  qt.py --copy <中文>   翻译并写入剪贴板
+""" % APP_VERSION
+
+PROVIDER_PRESETS = {
+    "dashscope": {
+        "label": "DashScope（qwen）",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "model": "qwen3.8-flash",
+        "params": {"enable_thinking": False},
+    },
+    "opencode": {
+        "label": "OpenCode（deepseek）",
+        "base_url": "https://opencode.ai/zen/go/v1",
+        "model": "deepseek-v4.1-flash",
+        "params": {"reasoning_effort": "none"},
+    },
+    "custom": {"label": "自定义", "base_url": "", "model": "", "params": {}},
+}
+
+# 输入框右侧模型菜单的可选项（只列当前 provider 下验证过的）
+MODEL_CHOICES = {
+    "dashscope": [
+        ("qwen4-35b-a3b", "qwen4-35b-a3b · 推荐"),
+        ("qwen3.7-flash", "qwen3.7-flash · 最省"),
+        ("qwen3.8-flash", "qwen3.8-flash"),
+        ("qwen-flash", "qwen-flash"),
+        ("qwen3.5-flash", "qwen3.5-flash"),
+    ],
+    "opencode": [
+        ("deepseek-v4.1-flash", "deepseek-v4.1-flash"),
+    ],
+    "custom": [],
+}
+
+DEFAULT_CONFIG = {
+    "version": 1,
+    "provider": "dashscope",
+    "api_key": "",
+    "base_url": PROVIDER_PRESETS["dashscope"]["base_url"],
+    "model": PROVIDER_PRESETS["dashscope"]["model"],
+    "default_model": "",
+    "params": {"enable_thinking": False},
+    "extra_headers": {},
+    "hotkey": "Alt+Q",
+    "max_candidates": 3,
+    "timeout": 15,
+    "fallback": {
+        "enabled": False,
+        "provider": "opencode",
+        "api_key": "",
+        "base_url": PROVIDER_PRESETS["opencode"]["base_url"],
+        "model": PROVIDER_PRESETS["opencode"]["model"],
+        "params": {"reasoning_effort": "none"},
+        "extra_headers": {},
+    },
+}
+
+TRANSLATE_SYSTEM = (
+    "你是中英词典。把用户输入的中文词或短句翻译成最自然、最常用的英文。"
+    "只输出英文译文本身：单词返回 1-3 个最常用对应词，每行一个，按常用度排序；"
+    "短语或句子只返回一行译文。不要编号、不要解释、不要加引号或标点以外的内容。"
+)
+
+DETAIL_SYSTEM = "你是词典编辑。只输出严格 JSON，不要 Markdown 代码块，不要任何解释。"
+
+DETAIL_USER = (
+    '为中文词「%s」生成词典信息，输出 JSON：\n'
+    '{"ipa":"英文音标，没有就空字符串","pos":["n.","v."],'
+    '"senses":["中文义项1","中文义项2"],'
+    '"collocations":["英文搭配1","英文搭配2"],'
+    '"examples":[{"en":"英文例句","zh":"中文翻译"}]}\n'
+    "要求：senses 2-3 条，collocations 3-5 条，examples 2 条。只输出 JSON。"
+)
+
+
+# ---------------------------------------------------------------- 基础工具
+
+def log(msg):
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write("[%s] %s\n" % (_dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except Exception:
+        pass
+
+
+class LLMError(Exception):
+    pass
+
+
+# 后台线程的强引用，避免对话框关闭后 QThread 被 GC 时仍在运行
+_BG_WORKERS = set()
+
+
+# ---------------------------------------------------------------- 配置
+
+def _merge_config(raw):
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if k == "fallback" and isinstance(v, dict):
+                fb = dict(cfg["fallback"])
+                fb.update(v)
+                cfg["fallback"] = fb
+            else:
+                cfg[k] = v
+    for key in ("params", "extra_headers"):
+        if not isinstance(cfg.get(key), dict):
+            cfg[key] = {}
+    return cfg
+
+
+def load_config():
+    raw = {}
+    try:
+        if CONFIG_PATH.exists():
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception as e:
+        log("读取配置失败：%s" % e)
+    cfg = _merge_config(raw)
+    # 兼容旧配置：没有默认模型时，把当前模型当作默认
+    if not (cfg.get("default_model") or "").strip():
+        cfg["default_model"] = (cfg.get("model") or "").strip()
+
+    env_map = {
+        "QT_API_KEY": "api_key",
+        "QT_BASE_URL": "base_url",
+        "QT_MODEL": "model",
+        "QT_PROVIDER": "provider",
+        "QT_HOTKEY": "hotkey",
+        "QT_TIMEOUT": "timeout",
+    }
+    for env, key in env_map.items():
+        val = os.environ.get(env)
+        if val:
+            if key == "timeout":
+                try:
+                    cfg[key] = int(val)
+                except ValueError:
+                    pass
+            else:
+                cfg[key] = val
+    if os.environ.get("QT_EXTRA_HEADERS"):
+        try:
+            cfg["extra_headers"] = json.loads(os.environ["QT_EXTRA_HEADERS"])
+        except Exception:
+            pass
+    return cfg
+
+
+def save_config(cfg):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(str(tmp), str(CONFIG_PATH))
+
+
+def provider_chain(cfg):
+    chain = []
+    if cfg.get("api_key") and cfg.get("base_url") and cfg.get("model"):
+        chain.append({
+            "provider": cfg.get("provider", "custom"),
+            "api_key": cfg["api_key"],
+            "base_url": cfg["base_url"],
+            "model": cfg["model"],
+            "params": cfg.get("params") or {},
+            "extra_headers": cfg.get("extra_headers") or {},
+        })
+    fb = cfg.get("fallback") or {}
+    if fb.get("enabled") and fb.get("api_key") and fb.get("base_url") and fb.get("model"):
+        chain.append({
+            "provider": fb.get("provider", "fallback"),
+            "api_key": fb["api_key"],
+            "base_url": fb["base_url"],
+            "model": fb["model"],
+            "params": fb.get("params") or {},
+            "extra_headers": fb.get("extra_headers") or {},
+        })
+    return chain
+
+
+# ---------------------------------------------------------------- 模型调用
+
+def _chat_one(p, messages, max_tokens, timeout):
+    url = p["base_url"].rstrip("/") + "/chat/completions"
+    body = {
+        "model": p["model"],
+        "messages": messages,
+        "temperature": 0,
+        "max_tokens": max_tokens,
+    }
+    body.update(p.get("params") or {})
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + p["api_key"],
+        "User-Agent": "OpenAI/Python 1.0",
+    }
+    headers.update(p.get("extra_headers") or {})
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        snippet = ""
+        try:
+            snippet = e.read()[:300].decode("utf-8", "replace")
+        except Exception:
+            pass
+        if e.code == 401:
+            raise LLMError("API Key 无效或未授权（401）")
+        if e.code == 403:
+            raise LLMError("请求被拒绝（403），可能是 Key 或请求头不对")
+        if e.code == 429:
+            raise LLMError("请求过于频繁（429）")
+        raise LLMError("HTTP %s：%s" % (e.code, snippet or e.reason))
+    except urllib.error.URLError as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+            raise LLMError("请求超时")
+        raise LLMError("网络错误：%s" % (reason,))
+    except TimeoutError:
+        raise LLMError("请求超时")
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        raise LLMError("接口返回非 JSON：%s" % raw[:120])
+    try:
+        return payload["choices"][0]["message"]["content"] or ""
+    except Exception:
+        raise LLMError("模型返回格式异常：%s" % str(payload)[:200])
+
+
+def chat(cfg, messages, max_tokens, timeout=None):
+    chain = provider_chain(cfg)
+    if not chain:
+        raise LLMError("未配置 API Key")
+    timeout = timeout or cfg.get("timeout") or 15
+    errors = []
+    for p in chain:
+        try:
+            return _chat_one(p, messages, max_tokens, timeout)
+        except LLMError as e:
+            errors.append("%s：%s" % (p.get("provider"), e))
+    raise LLMError("；".join(errors))
+
+
+def parse_candidates(content, limit=3):
+    if not content:
+        return []
+    text = content.strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    lines = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        s = re.sub(r"^\s*(?:[-*•·]|\d+[.)、])\s*", "", s)
+        s = s.strip().strip('"“”\'‘’`').strip()
+        s = s.strip("*").strip()
+        if not s:
+            continue
+        s = re.sub(r"^(?:translation|english|answer|译文|英文|翻译)\s*[:：]\s*", "", s, flags=re.I)
+        if s:
+            lines.append(s)
+    out, seen = [], set()
+    for s in lines:
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def translate_text(cfg, text):
+    messages = [
+        {"role": "system", "content": TRANSLATE_SYSTEM},
+        {"role": "user", "content": text},
+    ]
+    content = chat(cfg, messages, max_tokens=256)
+    cands = parse_candidates(content, int(cfg.get("max_candidates") or 3))
+    if not cands:
+        raise LLMError("模型返回为空")
+    return cands
+
+
+def _normalize_detail(d):
+    def strings(v):
+        if isinstance(v, str):
+            return [v.strip()] if v.strip() else []
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()]
+        return []
+
+    examples = []
+    for ex in d.get("examples") or []:
+        if isinstance(ex, dict):
+            en = str(ex.get("en") or "").strip()
+            zh = str(ex.get("zh") or "").strip()
+            if en or zh:
+                examples.append({"en": en, "zh": zh})
+        elif isinstance(ex, str) and ex.strip():
+            examples.append({"en": ex.strip(), "zh": ""})
+    return {
+        "ipa": str(d.get("ipa") or "").strip(),
+        "pos": strings(d.get("pos")),
+        "senses": strings(d.get("senses")),
+        "collocations": strings(d.get("collocations")),
+        "examples": examples,
+    }
+
+
+def fetch_detail(cfg, word):
+    content = chat(cfg, [
+        {"role": "system", "content": DETAIL_SYSTEM},
+        {"role": "user", "content": DETAIL_USER % word},
+    ], max_tokens=700)
+    s = content.strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*```$", "", s)
+    a, b = s.find("{"), s.rfind("}")
+    if a < 0 or b <= a:
+        raise LLMError("详情返回不是 JSON")
+    try:
+        data = json.loads(s[a:b + 1])
+    except Exception:
+        raise LLMError("详情 JSON 解析失败")
+    if not isinstance(data, dict):
+        raise LLMError("详情 JSON 结构异常")
+    return _normalize_detail(data)
+
+
+# ---------------------------------------------------------------- 历史与缓存
+
+def load_history(limit=500):
+    if not HISTORY_PATH.exists():
+        return []
+    out = []
+    try:
+        with open(HISTORY_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    if isinstance(rec, dict) and rec.get("q"):
+                        out.append(rec)
+                except Exception:
+                    continue
+    except Exception as e:
+        log("读取历史失败：%s" % e)
+        return []
+    return out[-limit:]
+
+
+def append_history(q, results):
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+            "q": q,
+            "r": list(results)[:5],
+        }
+        with open(HISTORY_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:
+        log("写历史失败：%s" % e)
+
+
+def clear_history():
+    try:
+        if HISTORY_PATH.exists():
+            HISTORY_PATH.unlink()
+    except Exception as e:
+        log("清空历史失败：%s" % e)
+
+
+def load_detail_cache():
+    try:
+        if CACHE_PATH.exists():
+            data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def save_detail_cache(cache):
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        pruned = {}
+        for k, v in list(cache.items())[-500:]:
+            if isinstance(v, dict) and now - float(v.get("ts", 0)) < 7 * 86400:
+                pruned[k] = v
+        tmp = CACHE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(pruned, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(tmp), str(CACHE_PATH))
+    except Exception as e:
+        log("写缓存失败：%s" % e)
+
+
+def get_cached_detail(cache, key, ttl=86400):
+    item = cache.get(key)
+    if not isinstance(item, dict):
+        return None
+    if time.time() - float(item.get("ts", 0)) > ttl:
+        return None
+    data = item.get("data")
+    return data if isinstance(data, dict) else None
+
+
+# ---------------------------------------------------------------- 剪贴板（CLI）
+
+def copy_to_clipboard(text):
+    CF_UNICODETEXT = 13
+    GMEM_MOVEABLE = 0x0002
+    u32 = ctypes.windll.user32
+    k32 = ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = ctypes.c_void_p
+    k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = [ctypes.c_void_p]
+    k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    u32.SetClipboardData.restype = ctypes.c_void_p
+    u32.OpenClipboard.argtypes = [ctypes.c_void_p]
+    data = (text + "\x00").encode("utf-16-le")
+    if not u32.OpenClipboard(None):
+        raise RuntimeError("剪贴板被占用")
+    try:
+        u32.EmptyClipboard()
+        handle = k32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not handle:
+            raise RuntimeError("内存分配失败")
+        ptr = k32.GlobalLock(handle)
+        ctypes.memmove(ptr, data, len(data))
+        k32.GlobalUnlock(handle)
+        u32.SetClipboardData(CF_UNICODETEXT, handle)
+    finally:
+        u32.CloseClipboard()
+
+
+# ---------------------------------------------------------------- 热键与自启
+
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+
+
+def parse_hotkey(combo):
+    parts = [p.strip().upper() for p in (combo or "").split("+") if p.strip()]
+    mods = 0
+    vk = None
+    for p in parts:
+        if p in ("ALT",):
+            mods |= MOD_ALT
+        elif p in ("CTRL", "CONTROL"):
+            mods |= MOD_CONTROL
+        elif p == "SHIFT":
+            mods |= MOD_SHIFT
+        elif p in ("WIN", "META"):
+            mods |= MOD_WIN
+        elif len(p) == 1 and p.isalnum() and p.isascii():
+            vk = ord(p)
+        elif re.fullmatch(r"F\d{1,2}", p):
+            n = int(p[1:])
+            if 1 <= n <= 24:
+                vk = 0x6F + n
+        elif p == "SPACE":
+            vk = 0x20
+    if not mods or not vk:
+        raise ValueError("热键格式不对：%s" % combo)
+    return mods, vk
+
+
+def unregister_hotkey():
+    u32 = ctypes.windll.user32
+    u32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]
+    u32.UnregisterHotKey.restype = ctypes.c_bool
+    try:
+        u32.UnregisterHotKey(None, HOTKEY_ID)
+    except Exception:
+        pass
+
+
+def register_hotkey(combo):
+    mods, vk = parse_hotkey(combo)
+    u32 = ctypes.windll.user32
+    u32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+    u32.RegisterHotKey.restype = ctypes.c_bool
+    unregister_hotkey()
+    # MOD_NOREPEAT：按住热键时不重复触发
+    return bool(u32.RegisterHotKey(None, HOTKEY_ID, mods | 0x4000, vk))
+
+
+class _MSG(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wt.HWND),
+        ("message", wt.UINT),
+        ("wParam", wt.WPARAM),
+        ("lParam", wt.LPARAM),
+        ("time", wt.DWORD),
+        ("pt", wt.POINT),
+    ]
+
+
+class HotkeyFilter(QAbstractNativeEventFilter):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def nativeEventFilter(self, eventType, message):
+        try:
+            # PyQt5 传进来的是 QByteArray，不是 bytes/str，必须先 bytes() 再解码
+            et = bytes(eventType).decode("ascii", "ignore")
+            if et in ("windows_generic_MSG", "windows_dispatcher_MSG"):
+                msg = _MSG.from_address(int(message))
+                if msg.message == 0x0312 and int(msg.wParam) == HOTKEY_ID:
+                    self.callback()
+                    return True, 0
+        except Exception as e:
+            log("nativeEventFilter 异常：%s" % e)
+        return False, 0
+
+
+def autostart_enabled():
+    return STARTUP_FILE.exists()
+
+
+def set_autostart(enabled):
+    if enabled:
+        STARTUP_DIR.mkdir(parents=True, exist_ok=True)
+        content = (
+            'CreateObject("WScript.Shell").Run """%s""", 0, False\r\n'
+            % str(BASE_DIR / "start.vbs")
+        )
+        STARTUP_FILE.write_text(content, encoding="utf-8")
+    else:
+        try:
+            STARTUP_FILE.unlink()
+        except FileNotFoundError:
+            pass
+
+
+# ---------------------------------------------------------------- 单实例
+
+def connect_existing():
+    sock = QLocalSocket()
+    sock.connectToServer(SERVER_NAME)
+    if sock.waitForConnected(300):
+        sock.write(b"show")
+        sock.flush()
+        sock.waitForBytesWritten(300)
+        sock.disconnectFromServer()
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- 后台线程
+
+class TranslateWorker(QThread):
+    done = pyqtSignal(list)
+    fail = pyqtSignal(str)
+
+    def __init__(self, cfg, text):
+        super().__init__()
+        self.cfg = cfg
+        self.text = text
+
+    def run(self):
+        try:
+            self.done.emit(translate_text(self.cfg, self.text))
+        except Exception as e:
+            self.fail.emit(str(e))
+
+
+class DetailWorker(QThread):
+    done = pyqtSignal(dict)
+    fail = pyqtSignal(str)
+
+    def __init__(self, cfg, word):
+        super().__init__()
+        self.cfg = cfg
+        self.word = word
+
+    def run(self):
+        try:
+            self.done.emit(fetch_detail(self.cfg, self.word))
+        except Exception as e:
+            self.fail.emit(str(e))
+
+
+class TestWorker(QThread):
+    done = pyqtSignal(str)
+    fail = pyqtSignal(str)
+
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = cfg
+
+    def run(self):
+        try:
+            self.done.emit(chat(self.cfg, [{"role": "user", "content": "只回复 OK"}],
+                                max_tokens=8, timeout=12))
+        except Exception as e:
+            self.fail.emit(str(e))
+
+
+# ---------------------------------------------------------------- 设置窗口
+
+class SettingsDialog(QDialog):
+    def __init__(self, cfg, parent=None):
+        super().__init__(parent)
+        self.cfg = json.loads(json.dumps(cfg))
+        self.setWindowTitle("QuickTranslate 设置")
+        self.setMinimumWidth(480)
+        self.setStyleSheet("""
+            QDialog { background: #FCFCFD; }
+            QLabel { color: #333; font-size: 13px; }
+            QLineEdit, QComboBox {
+                border: 1px solid #D9DEE7; border-radius: 6px; padding: 5px 8px;
+                background: #fff; font-size: 13px; min-height: 20px;
+            }
+            QLineEdit:focus, QComboBox:focus { border-color: #2F6BFF; }
+            QPushButton {
+                border: 1px solid #D9DEE7; border-radius: 6px; padding: 5px 14px;
+                background: #fff; font-size: 13px;
+            }
+            QPushButton:hover { background: #F2F5FA; }
+            QPushButton#primary { background: #2F6BFF; color: #fff; border-color: #2F6BFF; }
+            QPushButton#primary:hover { background: #2557D6; }
+        """)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight)
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(10)
+
+        self.provider = QComboBox()
+        for key in ("dashscope", "opencode", "custom"):
+            self.provider.addItem(PROVIDER_PRESETS[key]["label"], key)
+        idx = self.provider.findData(self.cfg.get("provider", "dashscope"))
+        self.provider.setCurrentIndex(max(0, idx))
+
+        self.key = QLineEdit(self.cfg.get("api_key", ""))
+        self.key.setEchoMode(QLineEdit.Password)
+        self.key.setPlaceholderText("粘贴你自己的 API Key")
+
+        self.base = QLineEdit(self.cfg.get("base_url", ""))
+        self.model = QLineEdit(self.cfg.get("model", ""))
+        self.session = QLineEdit(
+            (self.cfg.get("extra_headers") or {}).get("x-opencode-session", "")
+        )
+        self.session.setPlaceholderText("OpenCode 需要，形如 ses_xxx")
+
+        self.test_btn = QPushButton("测试连接")
+        self.test_btn.clicked.connect(self._test)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.test_row = QWidget()
+        row = QHBoxLayout(self.test_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+        row.addWidget(self.test_btn)
+        row.addWidget(self.status, 1)
+
+        form.addRow("服务商", self.provider)
+        form.addRow("API Key", self.key)
+        form.addRow("Base URL", self.base)
+        form.addRow("模型", self.model)
+        form.addRow("会话 ID", self.session)
+        form.addRow("", self.test_row)
+
+        self.cancel_btn = QPushButton("取消")
+        self.cancel_btn.clicked.connect(self.reject)
+        self.save_btn = QPushButton("保存")
+        self.save_btn.setObjectName("primary")
+        self.save_btn.clicked.connect(self._save)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.cancel_btn)
+        buttons.addWidget(self.save_btn)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 14)
+        layout.addLayout(form)
+        layout.addSpacing(6)
+        layout.addLayout(buttons)
+
+        self.provider.currentIndexChanged.connect(self._on_provider_changed)
+        self._sync_session_visibility()
+        self._test_worker = None
+
+    def _on_provider_changed(self):
+        key = self.provider.currentData()
+        preset = PROVIDER_PRESETS.get(key) or {}
+        if key != "custom":
+            self.base.setText(preset.get("base_url", ""))
+            self.model.setText(preset.get("model", ""))
+        self._sync_session_visibility()
+
+    def _sync_session_visibility(self):
+        self.session.setEnabled(self.provider.currentData() == "opencode")
+
+    def build_config(self):
+        cfg = dict(self.cfg)
+        key = self.provider.currentData()
+        preset = PROVIDER_PRESETS.get(key) or {}
+        cfg["provider"] = key
+        cfg["api_key"] = self.key.text().strip()
+        cfg["base_url"] = self.base.text().strip()
+        cfg["model"] = self.model.text().strip()
+        if key != (self.cfg.get("provider") or ""):
+            # 换服务商后旧默认模型可能不属于新服务商，同步为当前模型
+            cfg["default_model"] = cfg["model"]
+        cfg["params"] = dict(preset.get("params") or {})
+        headers = dict(self.cfg.get("extra_headers") or {})
+        headers.pop("x-opencode-session", None)
+        session = self.session.text().strip()
+        if key == "opencode" and session:
+            headers["x-opencode-session"] = session
+        cfg["extra_headers"] = headers
+        return cfg
+
+    def _test(self):
+        cfg = self.build_config()
+        if not cfg["api_key"]:
+            self._set_status("先填 API Key", False)
+            return
+        if not cfg["base_url"] or not cfg["model"]:
+            self._set_status("Base URL 和模型不能为空", False)
+            return
+        if self._test_worker is not None:
+            return
+        self._set_status("测试中…", None)
+        self.test_btn.setEnabled(False)
+        self._test_worker = TestWorker(cfg)
+        _BG_WORKERS.add(self._test_worker)
+        self._test_worker.done.connect(self._on_test_done)
+        self._test_worker.fail.connect(self._on_test_fail)
+        self._test_worker.finished.connect(self._on_test_finished)
+        self._test_worker.finished.connect(lambda w=self._test_worker: _BG_WORKERS.discard(w))
+        self._test_worker.start()
+
+    def _on_test_done(self, content):
+        self._set_status("连接正常：%s" % ((content or "").strip()[:30] or "OK"), True)
+
+    def _on_test_fail(self, err):
+        self._set_status(str(err)[:150], False)
+
+    def _on_test_finished(self):
+        self.test_btn.setEnabled(True)
+        self._test_worker = None
+
+    def _detach_test_worker(self):
+        worker = self._test_worker
+        if worker is None:
+            return
+        for sig in (worker.done, worker.fail, worker.finished):
+            try:
+                sig.disconnect()
+            except Exception:
+                pass
+        worker.finished.connect(lambda w=worker: _BG_WORKERS.discard(w))
+        self._test_worker = None
+        if not worker.isRunning():
+            _BG_WORKERS.discard(worker)
+
+    def accept(self):
+        self._detach_test_worker()
+        super().accept()
+
+    def reject(self):
+        self._detach_test_worker()
+        super().reject()
+
+    def _set_status(self, text, ok):
+        self.status.setText(text)
+        if ok is True:
+            self.status.setStyleSheet("color:#1E8E3E;font-size:12px;")
+        elif ok is False:
+            self.status.setStyleSheet("color:#C0392B;font-size:12px;")
+        else:
+            self.status.setStyleSheet("color:#8A8F99;font-size:12px;")
+
+    def _save(self):
+        if not self.key.text().strip():
+            self._set_status("API Key 不能为空", False)
+            return
+        if not self.base.text().strip() or not self.model.text().strip():
+            self._set_status("Base URL 和模型不能为空", False)
+            return
+        self.accept()
+
+
+# ---------------------------------------------------------------- 历史窗口
+
+class HistoryDialog(QDialog):
+    def __init__(self, parent, history):
+        super().__init__(parent)
+        self.setWindowTitle("翻译历史")
+        self.resize(620, 420)
+        self.setStyleSheet("""
+            QDialog { background: #FCFCFD; }
+            QListWidget {
+                border: 1px solid #E3E5EA; border-radius: 8px; background: #fff;
+                font-size: 13px; padding: 4px;
+            }
+            QListWidget::item { padding: 6px; border-radius: 4px; }
+            QListWidget::item:selected { background: #E9F0FF; color: #1F2329; }
+            QPushButton {
+                border: 1px solid #D9DEE7; border-radius: 6px; padding: 5px 14px;
+                background: #fff; font-size: 13px;
+            }
+            QPushButton:hover { background: #F2F5FA; }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 12)
+
+        self.list = QListWidget()
+        for rec in reversed(history[-200:]):
+            first = (rec.get("r") or [""])[0]
+            ts = str(rec.get("ts", "")).replace("T", " ")[:16]
+            item = QListWidgetItem("%s    %s    →  %s" % (ts, rec.get("q", ""), first))
+            item.setData(Qt.UserRole, rec)
+            item.setToolTip("\n".join(rec.get("r") or []))
+            self.list.addItem(item)
+        self.list.itemDoubleClicked.connect(self._copy_selected)
+        layout.addWidget(self.list, 1)
+
+        self.hint = QLabel("双击一条复制首选译文")
+        self.hint.setStyleSheet("color:#8A8F99;font-size:11px;")
+        clear_btn = QPushButton("清空历史")
+        clear_btn.clicked.connect(self._clear)
+        copy_btn = QPushButton("复制所选")
+        copy_btn.clicked.connect(self._copy_selected)
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(self.reject)
+        row = QHBoxLayout()
+        row.addWidget(self.hint, 1)
+        row.addWidget(clear_btn)
+        row.addWidget(copy_btn)
+        row.addWidget(close_btn)
+        layout.addLayout(row)
+
+    def _selected_record(self):
+        item = self.list.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def _copy_selected(self, *_):
+        rec = self._selected_record()
+        if not rec:
+            return
+        results = rec.get("r") or []
+        if results:
+            QApplication.clipboard().setText(results[0])
+            self.accept()
+
+    def _clear(self):
+        if QMessageBox.question(
+            self, "清空历史", "确定清空全部翻译历史？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+        try:
+            HISTORY_PATH.unlink()
+        except FileNotFoundError:
+            pass
+        self.list.clear()
+
+
+# ---------------------------------------------------------------- 主窗口
+
+# ---------------------------------------------------------------- 主窗口
+
+class SmartLineEdit(QLineEdit):
+    """记录输入法组合状态，避免回车/数字键把拼音候选当成命令。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.composing = False
+
+    def inputMethodEvent(self, event):
+        self.composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
+
+
+class ModelPopup(QWidget):
+    """模型选择弹层：左侧模型列表（点击切换），右侧一列「设为默认」按钮。"""
+
+    ROW_H = 28
+    RIGHT_W = 76
+
+    def __init__(self, owner):
+        super().__init__(owner, Qt.Popup | Qt.FramelessWindowHint)
+        self.owner = owner
+        self.setObjectName("modelPopup")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setStyleSheet(
+            "#modelPopup { background:#FFFFFF; border:1px solid #E1E4EA; }"
+            "#modelRow { border:none; background:transparent; text-align:left;"
+            " padding:0 10px; font-size:12px; color:#1F2329; }"
+            "#modelRow:hover { background:#E9F0FF; }"
+            "#modelRow:disabled { color:#9AA0A8; }"
+            "#defaultBtn { border:none; border-left:1px solid #EEF0F4;"
+            " background:#F7F9FC; color:#2F6BFF; font-size:12px; padding:0 8px; }"
+            "#defaultBtn:hover { background:#E9F0FF; }"
+            "#defaultBtn:disabled { color:#9AA0A8; background:#FAFBFC; }"
+            "#settingsBtn { border:none; border-top:1px solid #EEF0F4;"
+            " background:transparent; text-align:left; padding:0 10px;"
+            " font-size:12px; color:#1F2329; }"
+            "#settingsBtn:hover { background:#E9F0FF; }"
+        )
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setSpacing(2)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self.rows_box = QVBoxLayout()
+        self.rows_box.setContentsMargins(0, 0, 0, 0)
+        self.rows_box.setSpacing(1)
+        body.addLayout(self.rows_box, 1)
+
+        self.default_btn = QPushButton("设为默认")
+        self.default_btn.setObjectName("defaultBtn")
+        self.default_btn.setCursor(Qt.PointingHandCursor)
+        self.default_btn.setFocusPolicy(Qt.NoFocus)
+        self.default_btn.setFixedWidth(self.RIGHT_W)
+        self.default_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.default_btn.clicked.connect(self._on_set_default)
+        body.addWidget(self.default_btn)
+        outer.addLayout(body)
+
+        self.settings_btn = QPushButton("设置…")
+        self.settings_btn.setObjectName("settingsBtn")
+        self.settings_btn.setCursor(Qt.PointingHandCursor)
+        self.settings_btn.setFocusPolicy(Qt.NoFocus)
+        self.settings_btn.setFixedHeight(self.ROW_H)
+        self.settings_btn.clicked.connect(self._on_settings)
+        outer.addWidget(self.settings_btn)
+
+        self.rows = []
+
+    def refresh(self):
+        while self.rows_box.count():
+            item = self.rows_box.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                # 立即脱离布局，避免旧行和新行在同一帧重叠
+                widget.setParent(None)
+                widget.deleteLater()
+        self.rows = []
+
+        current = (self.owner.cfg.get("model") or "").strip()
+        default = (self.owner.cfg.get("default_model") or "").strip()
+        options = self.owner._model_options()
+        if not options:
+            empty = QPushButton("请先在设置里配置模型")
+            empty.setObjectName("modelRow")
+            empty.setEnabled(False)
+            empty.setFixedHeight(self.ROW_H)
+            self.rows_box.addWidget(empty)
+
+        for model, label in options:
+            text = ("✓  " if model == current else "     ") + label
+            if model == default:
+                text += "（默认）"
+            row = QPushButton(text)
+            row.setObjectName("modelRow")
+            row.setCursor(Qt.PointingHandCursor)
+            row.setFocusPolicy(Qt.NoFocus)
+            row.setFixedHeight(self.ROW_H)
+            row.setToolTip("点击切换为 %s" % model)
+            row.clicked.connect(
+                lambda checked=False, m=model: self.owner._switch_model(m, from_popup=True)
+            )
+            self.rows_box.addWidget(row)
+            self.rows.append(row)
+        self.rows_box.addStretch(0)
+
+        if current and current == default:
+            self.default_btn.setText("已是默认")
+            self.default_btn.setEnabled(False)
+            self.default_btn.setToolTip("当前模型已经是默认模型")
+        else:
+            self.default_btn.setText("设为默认")
+            self.default_btn.setEnabled(bool(current))
+            self.default_btn.setToolTip("把当前模型设为默认")
+        self.adjustSize()
+
+    def popup_under(self, btn):
+        self.adjustSize()
+        top_left = btn.mapToGlobal(QPoint(0, 0))
+        bottom_right = btn.mapToGlobal(QPoint(btn.width(), btn.height()))
+        screen = QApplication.screenAt(bottom_right) or QApplication.primaryScreen()
+        avail = screen.availableGeometry()
+        x = bottom_right.x() - self.width()
+        y = bottom_right.y() + 4
+        if y + self.height() > avail.bottom():
+            y = top_left.y() - self.height() - 4
+        x = max(avail.left() + 2, min(x, avail.right() - self.width() - 1))
+        y = max(avail.top() + 2, min(y, avail.bottom() - self.height() - 1))
+        self.move(x, y)
+        self.show()
+        self.raise_()
+        self.setFocus()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.hide()
+            return
+        super().keyPressEvent(event)
+
+    def _on_set_default(self):
+        self.owner._set_default_model()
+
+    def _on_settings(self):
+        self.hide()
+        QTimer.singleShot(0, self.owner.open_settings)
+
+
+class MainWindow(QWidget):
+    def __init__(self, cfg):
+        super().__init__()
+        self.cfg = dict(cfg)
+        self.mode = "history"
+        self.candidates = []
+        self.result_query = None
+        self._req = 0
+        self._detail_req = 0
+        self._workers = []
+        self._detail_workers = []
+        self._modal_open = False
+        self._history_nav = False
+        self._filling = False
+        self._shown_at = 0.0
+        self._drag_pos = None
+        self._active_hotkey = self.cfg.get("hotkey", "Alt+Q")
+        self._hotkey_ok = False
+        self._history = load_history()
+        self._cache = load_detail_cache()
+
+        self.setWindowTitle(APP_NAME)
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFixedWidth(WINDOW_W)
+
+        self._build_ui()
+        self._build_tray()
+        self._install_hotkey()
+        self._update_hint()
+        self.adjust_height()
+
+    # ---------- UI
+
+    def _build_ui(self):
+        self.setStyleSheet("""
+            #panel { background: #FCFCFD; border: 1px solid #E1E4EA; border-radius: 14px; }
+            QLineEdit {
+                border: none; background: transparent; color: #1F2329;
+                font-size: 16px; selection-background-color: #CFE0FF;
+            }
+            #hint { color: #8A8F99; font-size: 11px; }
+            #modelBtn {
+                border: none; background: transparent; color: #6B7280;
+                font-size: 11px; padding: 0 4px; border-radius: 6px;
+            }
+            #modelBtn:hover { background: #F0F3F8; color: #1F2329; }
+            #modelBtn::menu-indicator { image: none; width: 0; }
+            #historyTitle { color: #8A8F99; font-size: 11px; }
+            #clearBtn {
+                border: none; background: transparent; color: #8A8F99;
+                font-size: 11px; padding: 0 6px; border-radius: 5px;
+            }
+            #clearBtn:hover { background: #FDECEC; color: #C0392B; }
+            #detailBtn {
+                border: none; background: #F0F3F8; color: #4B5563;
+                border-radius: 6px; padding: 0 10px; font-size: 11px;
+            }
+            #detailBtn:hover { background: #E5EAF3; }
+            #detailBtn:disabled { color: #B9BEC7; }
+            QListWidget {
+                background: transparent; border: none; outline: none;
+                font-size: 15px; color: #1F2329;
+            }
+            QListWidget::item { padding: 0 8px; border-radius: 6px; }
+            QListWidget::item:selected { background: #E9F0FF; color: #1F2329; }
+            QListWidget::item:hover { background: #F2F4F8; }
+            QTextBrowser {
+                border: none; background: #F6F7F9; border-radius: 8px;
+                padding: 6px; color: #1F2329;
+            }
+            QScrollBar:vertical { width: 6px; background: transparent; }
+            QScrollBar::handle:vertical { background: #C9CED8; border-radius: 3px; min-height: 20px; }
+        """)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(0)
+
+        self.panel = QFrame()
+        self.panel.setObjectName("panel")
+        outer.addWidget(self.panel)
+
+        shadow = QGraphicsDropShadowEffect(self)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 6)
+        shadow.setColor(QColor(0, 0, 0, 55))
+        self.panel.setGraphicsEffect(shadow)
+
+        inner = QVBoxLayout(self.panel)
+        inner.setContentsMargins(16, 12, 16, 10)
+        inner.setSpacing(6)
+
+        self.input = SmartLineEdit()
+        self.input.setPlaceholderText("输入中文，回车翻译")
+        self.input.setFixedHeight(36)
+        self.input.setClearButtonEnabled(True)
+        self.input.textChanged.connect(self.on_text_changed)
+        self.input.textEdited.connect(self.on_text_edited)
+        self.input.returnPressed.connect(self.on_enter)
+        self.input.installEventFilter(self)
+
+        input_row = QHBoxLayout()
+        input_row.setContentsMargins(0, 0, 0, 0)
+        input_row.setSpacing(2)
+        input_row.addWidget(self.input, 1)
+        self.model_btn = QToolButton()
+        self.model_btn.setObjectName("modelBtn")
+        self.model_btn.setCursor(Qt.PointingHandCursor)
+        self.model_btn.setFocusPolicy(Qt.NoFocus)
+        self.model_btn.setFixedHeight(24)
+        self.model_btn.setFixedWidth(138)
+        self.model_btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.model_btn.setArrowType(Qt.NoArrow)
+        self.model_btn.setToolTip("切换模型")
+        self.model_btn.clicked.connect(self._toggle_model_popup)
+        input_row.addWidget(self.model_btn, 0, Qt.AlignVCenter)
+        inner.addLayout(input_row)
+        self._model_popup = None
+        self._update_model_button()
+
+        self.history_header = QWidget()
+        self.history_header.setFixedHeight(22)
+        header_row = QHBoxLayout(self.history_header)
+        header_row.setContentsMargins(2, 0, 2, 0)
+        header_row.setSpacing(6)
+        title = QLabel("搜索历史")
+        title.setObjectName("historyTitle")
+        clear_btn = QToolButton()
+        clear_btn.setObjectName("clearBtn")
+        clear_btn.setText("清空")
+        clear_btn.setCursor(Qt.PointingHandCursor)
+        clear_btn.setFocusPolicy(Qt.NoFocus)
+        clear_btn.setFixedHeight(20)
+        clear_btn.setToolTip("清空全部搜索历史")
+        clear_btn.clicked.connect(self.on_clear_history)
+        header_row.addWidget(title)
+        header_row.addStretch(1)
+        header_row.addWidget(clear_btn)
+        self.history_header.hide()
+        inner.addWidget(self.history_header)
+
+        self.list = QListWidget()
+        self.list.setFocusPolicy(Qt.NoFocus)
+        self.list.setWordWrap(False)
+        self.list.setTextElideMode(Qt.ElideRight)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.list.setSpacing(0)
+        self.list.itemClicked.connect(self.on_item_clicked)
+        self.list.hide()
+        inner.addWidget(self.list)
+
+        self.detail = QTextBrowser()
+        self.detail.setFixedHeight(200)
+        self.detail.setOpenExternalLinks(False)
+        self.detail.hide()
+        inner.addWidget(self.detail)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(2, 0, 0, 0)
+        footer.setSpacing(6)
+        self.hint = QLabel("")
+        self.hint.setObjectName("hint")
+        self.detail_btn = QPushButton("详情")
+        self.detail_btn.setObjectName("detailBtn")
+        self.detail_btn.setCursor(Qt.PointingHandCursor)
+        self.detail_btn.setFixedHeight(24)
+        self.detail_btn.clicked.connect(self.on_detail)
+        self.detail_btn.hide()
+        footer.addWidget(self.hint, 1)
+        footer.addWidget(self.detail_btn, 0)
+        inner.addLayout(footer)
+
+    def _model_options(self):
+        provider = (self.cfg.get("provider") or "dashscope").lower()
+        options = list(MODEL_CHOICES.get(provider, []))
+        known = [m for m, _ in options]
+        for model in ((self.cfg.get("model") or "").strip(),
+                      (self.cfg.get("default_model") or "").strip()):
+            if model and model not in known:
+                options.insert(0, (model, model))
+                known.append(model)
+        return options
+
+    def _update_model_button(self):
+        current = (self.cfg.get("model") or "").strip()
+        default = (self.cfg.get("default_model") or "").strip()
+        self.model_btn.setText((current or "未设置模型") + " ▾")
+        self.model_btn.setToolTip(
+            "当前模型：%s\n默认模型：%s\n点击切换或设默认"
+            % (current or "未设置", default or "未设置")
+        )
+
+    def _toggle_model_popup(self):
+        if self._model_popup is not None and self._model_popup.isVisible():
+            self._model_popup.hide()
+            return
+        if self._model_popup is None:
+            self._model_popup = ModelPopup(self)
+        self._model_popup.refresh()
+        self._model_popup.popup_under(self.model_btn)
+
+    def _switch_model(self, model, note=None, from_popup=False):
+        model = (model or "").strip()
+        if not model or model == (self.cfg.get("model") or "").strip():
+            if not (self._model_popup is not None and self._model_popup.isVisible()):
+                self.input.setFocus()
+            return
+        self.cfg["model"] = model
+        try:
+            save_config(self.cfg)
+        except Exception as e:
+            log("保存模型失败：%s" % e)
+            self._toast("模型已切换，但保存失败", "#C0392B")
+        else:
+            self._toast(note or ("已切换模型：%s" % model), "#2F6BFF")
+        self._update_model_button()
+        if self._model_popup is not None and self._model_popup.isVisible():
+            # 弹层不关，右侧「设为默认」随当前模型刷新
+            self._model_popup.refresh()
+            return
+        self._shown_at = time.monotonic()
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus()
+
+    def _set_default_model(self):
+        current = (self.cfg.get("model") or "").strip()
+        if not current:
+            return
+        old = self.cfg.get("default_model")
+        if (old or "").strip() == current:
+            self._toast("当前模型已是默认", "#8A8F99")
+            return
+        self.cfg["default_model"] = current
+        try:
+            save_config(self.cfg)
+        except Exception as e:
+            self.cfg["default_model"] = old or ""
+            log("保存默认模型失败：%s" % e)
+            self._toast("设置默认模型失败", "#C0392B")
+            return
+        self._toast("已设为默认模型：%s" % current, "#2F6BFF")
+        self._update_model_button()
+        if self._model_popup is not None:
+            self._model_popup.hide()
+        self._shown_at = time.monotonic()
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus()
+
+    def _make_icon(self):
+        icon_path = BASE_DIR / "assets" / "icon.ico"
+        if icon_path.exists():
+            return QIcon(str(icon_path))
+        pm = QPixmap(64, 64)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor("#2F6BFF"))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(2, 2, 60, 60, 14, 14)
+        p.setPen(QColor("#FFFFFF"))
+        p.setFont(QFont("Microsoft YaHei UI", 26, QFont.Bold))
+        p.drawText(pm.rect(), Qt.AlignCenter, "译")
+        p.end()
+        return QIcon(pm)
+
+    def _build_tray(self):
+        self.tray = QSystemTrayIcon(self._make_icon(), self)
+        menu = QMenu()
+        act_open = QAction("打开 / 关闭（%s）" % self._active_hotkey, self)
+        act_open.triggered.connect(self.toggle_window)
+        self.act_open = act_open
+        menu.addAction(act_open)
+        menu.addSeparator()
+        act_history = QAction("历史记录…", self)
+        act_history.triggered.connect(self.open_history)
+        menu.addAction(act_history)
+        act_settings = QAction("设置…", self)
+        act_settings.triggered.connect(self.open_settings)
+        menu.addAction(act_settings)
+        self.act_autostart = QAction("开机自启动", self)
+        self.act_autostart.setCheckable(True)
+        self.act_autostart.setChecked(autostart_enabled())
+        self.act_autostart.toggled.connect(self._toggle_autostart)
+        menu.addAction(self.act_autostart)
+        menu.addSeparator()
+        act_quit = QAction("退出", self)
+        act_quit.triggered.connect(self.on_quit)
+        menu.addAction(act_quit)
+        self._tray_menu = menu
+        self.tray.setContextMenu(menu)
+        self.tray.setToolTip("%s · %s 呼出" % (APP_NAME, self._active_hotkey))
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+    def _on_tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
+            self.summon()
+
+    def _toggle_autostart(self, checked):
+        try:
+            set_autostart(bool(checked))
+        except Exception as e:
+            QMessageBox.warning(None, "开机自启动", "设置失败：%s" % e)
+            self.act_autostart.blockSignals(True)
+            self.act_autostart.setChecked(not checked)
+            self.act_autostart.blockSignals(False)
+
+    # ---------- 热键
+
+    def _install_hotkey(self):
+        combos = [self.cfg.get("hotkey", "Alt+Q"), "Alt+Q", "Ctrl+Alt+Q", "Ctrl+Shift+Q"]
+        seen = set()
+        for combo in combos:
+            if combo in seen:
+                continue
+            seen.add(combo)
+            try:
+                if register_hotkey(combo):
+                    self._active_hotkey = combo
+                    self._hotkey_ok = True
+                    break
+            except Exception as e:
+                log("热键注册异常 %s：%s" % (combo, e))
+        if not self._hotkey_ok:
+            log("热键全部注册失败")
+        if not hasattr(self, "_filter"):
+            self._filter = HotkeyFilter(self.toggle_window)
+            QApplication.instance().installNativeEventFilter(self._filter)
+        self._update_tray_tooltip()
+
+    def _update_tray_tooltip(self):
+        if hasattr(self, "tray"):
+            suffix = self._active_hotkey if self._hotkey_ok else "热键不可用"
+            self.tray.setToolTip("%s · %s 呼出" % (APP_NAME, suffix))
+        if hasattr(self, "act_open"):
+            label = self._active_hotkey if self._hotkey_ok else "热键不可用"
+            self.act_open.setText("打开 / 关闭（%s）" % label)
+
+    def _modal_active(self):
+        return bool(self._modal_open or QApplication.activeModalWidget())
+
+    def toggle_window(self):
+        if self._modal_active():
+            return
+        if self.isVisible():
+            self.hide()
+        else:
+            self.summon()
+
+    def summon(self):
+        if self._modal_active():
+            return
+        self.mode = "history"
+        self.candidates = []
+        self.result_query = None
+        self._history_nav = False
+        self._req += 1
+        self._detail_req += 1
+        self._hide_detail()
+        self.detail_btn.hide()
+        self._filling = True
+        self.input.clear()
+        self._filling = False
+        self.refresh_history("")
+        self._update_hint()
+        self.adjust_height()
+        self.move_to_cursor()
+        self.show()
+        self._shown_at = time.monotonic()
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus()
+        QTimer.singleShot(20, self._force_foreground)
+
+    def _force_foreground(self, tries=3):
+        hwnd = wt.HWND(int(self.winId()))
+        try:
+            u32 = ctypes.windll.user32
+            k32 = ctypes.windll.kernel32
+            u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+            u32.GetForegroundWindow.restype = wt.HWND
+            u32.SetForegroundWindow.argtypes = [wt.HWND]
+            u32.SetForegroundWindow.restype = ctypes.c_bool
+            u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+            u32.GetWindowThreadProcessId.restype = wt.DWORD
+            k32.GetCurrentThreadId.restype = wt.DWORD
+            u32.ShowWindow(hwnd, 5)
+            fg = u32.GetForegroundWindow()
+            tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+            cur = k32.GetCurrentThreadId()
+            if tid and tid != cur:
+                u32.AttachThreadInput(cur, tid, True)
+                u32.SetForegroundWindow(hwnd)
+                u32.AttachThreadInput(cur, tid, False)
+            else:
+                u32.SetForegroundWindow(hwnd)
+        except Exception as e:
+            log("前置窗口失败：%s" % e)
+        if not self.isActiveWindow():
+            # 前台锁定时 SetForegroundWindow 会被系统忽略，用 SwitchToThisWindow 兜底
+            try:
+                u32 = ctypes.windll.user32
+                u32.SwitchToThisWindow.argtypes = [wt.HWND, wt.BOOL]
+                u32.SwitchToThisWindow(hwnd, True)
+            except Exception as e:
+                log("SwitchToThisWindow 失败：%s" % e)
+        if tries > 1 and not self.isActiveWindow():
+            QTimer.singleShot(120, lambda: self._force_foreground(tries - 1))
+
+    # ---------- 尺寸与位置
+
+    def adjust_height(self):
+        list_h = 0
+        if not self.list.isHidden() and self.list.count():
+            rows = max(1, min(self.list.count(), 6))
+            list_h = rows * 30 + 6
+        detail_h = 206 if self.detail.isVisible() else 0
+        height = 30 + 12 + 36 + 6
+        if not self.history_header.isHidden():
+            height += 22 + 6
+        if list_h:
+            height += list_h + 6
+        if detail_h:
+            height += detail_h + 6
+        height += 24 + 10
+        self.list.setFixedHeight(list_h) if list_h else self.list.setFixedHeight(0)
+        self.setFixedHeight(height)
+
+    def move_to_cursor(self):
+        pos = QCursor.pos()
+        screen = QApplication.screenAt(pos) or QApplication.primaryScreen()
+        geo = screen.availableGeometry()
+        w, h = self.width(), self.height()
+        x = pos.x() - w // 2
+        y = pos.y() + 18
+        if y + h > geo.bottom() - 8:
+            y = pos.y() - h - 18
+        x = max(geo.left() + 8, min(x, geo.right() - w - 8))
+        y = max(geo.top() + 8, min(y, geo.bottom() - h - 8))
+        self.move(x, y)
+
+    # ---------- 输入与列表
+
+    def on_text_changed(self, text):
+        if self._filling:
+            return
+        if not text and self.mode in ("result", "error", "loading"):
+            self._req += 1
+            self._detail_req += 1
+            self.mode = "history"
+            self.candidates = []
+            self.result_query = None
+            self._hide_detail()
+            self.detail_btn.hide()
+            self._update_hint()
+        if self.mode == "history":
+            self.refresh_history(text)
+
+    def on_text_edited(self, text):
+        self._history_nav = False
+        if self.mode != "history" and text == (self.result_query or ""):
+            return
+        if self.mode != "history":
+            self._req += 1
+            self._detail_req += 1
+            self.mode = "history"
+            self.candidates = []
+            self.result_query = None
+            self._hide_detail()
+            self.detail_btn.hide()
+            self.refresh_history(text)
+            self._update_hint()
+
+    def _set_history_header(self, on):
+        self.history_header.setVisible(bool(on))
+
+    def show_history_dropdown(self):
+        """空输入时按 ↑/↓：取消结果态并强制展示历史栏。"""
+        if self.mode != "history":
+            self._req += 1
+            self._detail_req += 1
+            self.mode = "history"
+            self.candidates = []
+            self.result_query = None
+            self._hide_detail()
+            self.detail_btn.hide()
+        self.refresh_history(self.input.text(), show_empty=True)
+
+    def on_clear_history(self):
+        if not self._history:
+            return
+        self._history = []
+        clear_history()
+        self.refresh_history("")
+        self._toast("搜索历史已清空", "#1E8E3E")
+
+    def refresh_history(self, text, show_empty=False):
+        if self.mode != "history":
+            return
+        text = (text or "").strip()
+        self.list.clear()
+        items = [h for h in reversed(self._history) if not text or text in str(h.get("q", ""))]
+        items = items[:8]
+        for rec in items:
+            first = (rec.get("r") or [""])[0]
+            label = "%s    →  %s" % (rec.get("q", ""), first) if first else str(rec.get("q", ""))
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, rec.get("q"))
+            item.setToolTip(label)
+            item.setSizeHint(QSize(0, 30))
+            self.list.addItem(item)
+        self._set_history_header(bool(items))
+        if items:
+            self.list.show()
+            self.list.setCurrentRow(-1)
+        elif show_empty:
+            self._show_placeholder("没有匹配的历史" if text else "暂无搜索历史", "#8A8F99")
+        else:
+            self.list.hide()
+        self.adjust_height()
+        self._update_hint()
+
+    def _show_placeholder(self, text, color):
+        self.list.clear()
+        item = QListWidgetItem(text)
+        item.setFlags(Qt.NoItemFlags)
+        item.setForeground(QColor(color))
+        item.setSizeHint(QSize(0, 30))
+        self.list.addItem(item)
+        self.list.show()
+        self.adjust_height()
+
+    # ---------- 翻译
+
+    def translate(self, text):
+        text = (text or "").strip()
+        if not text:
+            return
+        self._req += 1
+        rid = self._req
+        self._detail_req += 1
+        self.mode = "loading"
+        self.result_query = text
+        self.candidates = []
+        self._history_nav = False
+        self._set_history_header(False)
+        self._hide_detail()
+        self.detail_btn.hide()
+        self._show_placeholder("翻译中…", "#8A8F99")
+        self._update_hint()
+
+        worker = TranslateWorker(self.cfg, text)
+        self._workers.append(worker)
+        worker.done.connect(lambda cands, rid=rid: self._on_translate_done(rid, cands))
+        worker.fail.connect(lambda err, rid=rid: self._on_translate_fail(rid, err))
+        worker.finished.connect(lambda worker=worker: self._cleanup_worker(worker))
+        worker.start()
+
+    def _on_translate_done(self, rid, cands):
+        if rid != self._req:
+            return
+        self.mode = "result"
+        self.candidates = list(cands)
+        self._set_history_header(False)
+        self.list.clear()
+        for c in cands:
+            item = QListWidgetItem(c)
+            item.setData(Qt.UserRole, c)
+            item.setToolTip(c)
+            item.setSizeHint(QSize(0, 30))
+            self.list.addItem(item)
+        self.list.setCurrentRow(0)
+        self.list.show()
+        query = self.result_query or ""
+        self.detail_btn.setVisible(len(query) <= 30)
+        self.detail_btn.setEnabled(True)
+        self.detail_btn.setText("详情")
+        self.adjust_height()
+        self._update_hint()
+        append_history(query, cands)
+        self._history = load_history()
+
+    def _on_translate_fail(self, rid, err):
+        if rid != self._req:
+            return
+        self.mode = "error"
+        self._set_history_header(False)
+        self._show_placeholder("翻译失败：%s" % err, "#C0392B")
+        self.detail_btn.hide()
+        self._update_hint()
+
+    def _cleanup_worker(self, worker):
+        try:
+            worker.wait(200)
+        except Exception:
+            pass
+        if worker in self._workers:
+            self._workers.remove(worker)
+        worker.deleteLater()
+
+    # ---------- 详情
+
+    def on_detail(self):
+        if self.mode != "result" or not self.result_query:
+            return
+        if self.detail.isVisible():
+            self._hide_detail()
+            self.adjust_height()
+            return
+        key = "%s|%s" % (self.cfg.get("model", ""), self.result_query)
+        cached = get_cached_detail(self._cache, key)
+        if cached:
+            self._render_detail(cached)
+            return
+
+        self._detail_req += 1
+        rid = self._detail_req
+        word = self.result_query
+        self.detail_btn.setEnabled(False)
+        self.detail_btn.setText("加载中")
+        worker = DetailWorker(self.cfg, word)
+        self._detail_workers.append(worker)
+        worker.done.connect(lambda data, rid=rid, w=word: self._on_detail_done(rid, data, w))
+        worker.fail.connect(lambda err, rid=rid, w=word: self._on_detail_fail(rid, err, w))
+        worker.finished.connect(lambda worker=worker: self._cleanup_detail_worker(worker))
+        worker.start()
+
+    def _on_detail_done(self, rid, data, word):
+        if rid != self._detail_req or word != self.result_query:
+            return
+        key = "%s|%s" % (self.cfg.get("model", ""), word)
+        self._cache[key] = {"ts": time.time(), "data": data}
+        save_detail_cache(self._cache)
+        self._render_detail(data)
+
+    def _on_detail_fail(self, rid, err, word=None):
+        if rid != self._detail_req:
+            return
+        if word is not None and word != self.result_query:
+            return
+        self.detail_btn.setEnabled(True)
+        self.detail_btn.setText("详情")
+        self._toast("详情失败：%s" % err[:80], "#C0392B")
+
+    def _cleanup_detail_worker(self, worker):
+        try:
+            worker.wait(200)
+        except Exception:
+            pass
+        if worker in self._detail_workers:
+            self._detail_workers.remove(worker)
+        worker.deleteLater()
+
+    def _render_detail(self, data):
+        self.detail.setHtml(build_detail_html(data))
+        self.detail.show()
+        self.detail_btn.setEnabled(True)
+        self.detail_btn.setText("收起")
+        self.adjust_height()
+
+    def _hide_detail(self):
+        self.detail.hide()
+        self.detail.clear()
+        self.detail_btn.setText("详情")
+
+    # ---------- 交互
+
+    def on_enter(self):
+        if getattr(self.input, "composing", False):
+            return
+        text = self.input.text().strip()
+        mods = QApplication.keyboardModifiers()
+
+        if not text:
+            if self.mode == "history" and self.list.isVisible() and self.list.currentRow() >= 0:
+                q = self.list.currentItem().data(Qt.UserRole)
+                if q:
+                    self._fill_and_translate(q)
+            return
+
+        if mods & Qt.ControlModifier:
+            self.translate(text)
+            return
+
+        if self.mode == "result" and self.result_query == text and self.candidates:
+            if mods & Qt.AltModifier:
+                self.copy_text("\n".join(self.candidates), hide=not bool(mods & Qt.ShiftModifier))
+                return
+            row = max(0, self.list.currentRow())
+            row = min(row, len(self.candidates) - 1)
+            self.copy_text(self.candidates[row], hide=not bool(mods & Qt.ShiftModifier))
+            return
+
+        if self.mode == "error" and self.result_query == text:
+            self.translate(text)
+            return
+
+        if self.mode == "history" and self._history_nav and self.list.currentRow() >= 0:
+            q = self.list.currentItem().data(Qt.UserRole)
+            if q:
+                self._fill_and_translate(q)
+                return
+
+        self.translate(text)
+
+    def _fill_and_translate(self, q):
+        self._filling = True
+        self.input.setText(q)
+        self._filling = False
+        self.input.setCursorPosition(len(q))
+        self.translate(q)
+
+    def move_sel(self, delta):
+        if self.mode not in ("history", "result"):
+            return
+        if not self.list.isVisible() or self.list.count() == 0:
+            return
+        row = self.list.currentRow()
+        if row < 0:
+            row = 0 if delta > 0 else self.list.count() - 1
+        else:
+            row = max(0, min(self.list.count() - 1, row + delta))
+        self.list.setCurrentRow(row)
+        if self.mode == "history":
+            self._history_nav = True
+
+    def copy_text(self, text, hide=True):
+        QApplication.clipboard().setText(text)
+        if hide:
+            self.hide()
+        else:
+            self._toast("已复制", "#1E8E3E")
+
+    def on_item_clicked(self, item):
+        if self.mode == "result":
+            idx = self.list.row(item)
+            if 0 <= idx < len(self.candidates):
+                self.copy_text(self.candidates[idx], hide=True)
+        elif self.mode == "history":
+            q = item.data(Qt.UserRole)
+            if q:
+                self._fill_and_translate(q)
+
+    def _toast(self, msg, color):
+        self.hint.setText(msg)
+        self.hint.setStyleSheet("color:%s;font-size:11px;" % color)
+        QTimer.singleShot(2200, self._restore_hint)
+
+    def _restore_hint(self):
+        self.hint.setStyleSheet("")
+        self._update_hint()
+
+    def _update_hint(self):
+        self.hint.setStyleSheet("")
+        if self.mode == "loading":
+            text = "翻译中…"
+        elif self.mode == "result":
+            text = "Enter 复制 · 1/2/3 选行 · 详情 · Esc 关闭"
+        elif self.mode == "error":
+            text = "Enter 重试 · Esc 关闭"
+        else:
+            text = "↑↓ 选历史 · Enter 翻译 · Esc 关闭" if self.list.isVisible() else "输入中文，Enter 翻译 · Esc 关闭"
+        self.hint.setText(text)
+
+    def eventFilter(self, obj, event):
+        if obj is self.input and event.type() == QEvent.KeyPress:
+            key = event.key()
+            if key == Qt.Key_Escape:
+                if self.detail.isVisible():
+                    self._hide_detail()
+                    self.adjust_height()
+                    return True
+                self.hide()
+                return True
+            if getattr(self.input, "composing", False):
+                return False
+            if key == Qt.Key_Down:
+                if not self.input.text().strip() and (self.mode != "history" or self.list.isHidden()):
+                    self.show_history_dropdown()
+                self.move_sel(1)
+                return True
+            if key == Qt.Key_Up:
+                if not self.input.text().strip() and (self.mode != "history" or self.list.isHidden()):
+                    self.show_history_dropdown()
+                self.move_sel(-1)
+                return True
+            if (
+                self.mode == "result"
+                and Qt.Key_1 <= key <= Qt.Key_9
+                and not (event.modifiers() & (Qt.ControlModifier | Qt.AltModifier))
+            ):
+                idx = key - Qt.Key_1
+                if idx < len(self.candidates):
+                    self.copy_text(self.candidates[idx], hide=True)
+                    return True
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            if self.detail.isVisible():
+                self._hide_detail()
+                self.adjust_height()
+                return
+            self.hide()
+            return
+        super().keyPressEvent(event)
+
+    def event(self, event):
+        if event.type() == QEvent.WindowDeactivate:
+            QTimer.singleShot(150, self._maybe_hide)
+        return super().event(event)
+
+    def _maybe_hide(self):
+        if not self.isVisible() or self._modal_open:
+            return
+        if time.monotonic() - self._shown_at < 0.45:
+            QTimer.singleShot(250, self._maybe_hide)
+            return
+        if self.isActiveWindow():
+            return
+        if QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            return
+        self.hide()
+
+    def closeEvent(self, event):
+        self.hide()
+        event.ignore()
+
+    def hideEvent(self, event):
+        if getattr(self, "_model_popup", None) is not None:
+            self._model_popup.hide()
+        super().hideEvent(event)
+
+    # ---------- 设置 / 历史
+
+    @staticmethod
+    def _present_dialog(dialog):
+        """显示对话框并强制置前。
+
+        start.vbs 若用 SW_HIDE 启动，Windows 会把进程的第一个窗口按隐藏处理；
+        首次运行的设置窗正好是第一个窗口，会出现「进程在、窗口不可见、热键被模态吞掉」。
+        """
+        dialog.show()
+        try:
+            screen = QApplication.primaryScreen().availableGeometry()
+            dialog.move(screen.center() - dialog.rect().center())
+            u32 = ctypes.windll.user32
+            u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+            u32.ShowWindow(int(dialog.winId()), 5)  # SW_SHOWNORMAL
+        except Exception:
+            pass
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def open_settings(self):
+        was_visible = self.isVisible()
+        if was_visible:
+            self.hide()
+        self._modal_open = True
+        try:
+            dialog = SettingsDialog(self.cfg, None)
+            self._present_dialog(dialog)
+            if dialog.exec_() == QDialog.Accepted:
+                cfg = dialog.build_config()
+                save_config(cfg)
+                self.apply_config(cfg)
+                if hasattr(self, "tray"):
+                    self.tray.showMessage(APP_NAME, "设置已保存", QSystemTrayIcon.Information, 1500)
+        finally:
+            self._modal_open = False
+            if was_visible and not self.isVisible():
+                self.summon()
+
+    def open_history(self):
+        if self.isVisible():
+            self.hide()
+        self._modal_open = True
+        try:
+            dialog = HistoryDialog(None, self._history)
+            self._present_dialog(dialog)
+            dialog.exec_()
+            self._history = load_history()
+        finally:
+            self._modal_open = False
+
+    def apply_config(self, cfg):
+        self.cfg = dict(cfg)
+        combo = self.cfg.get("hotkey", "Alt+Q")
+        if combo != self._active_hotkey or not self._hotkey_ok:
+            self._hotkey_ok = False
+            self._install_hotkey()
+            if not self._hotkey_ok:
+                self._toast("热键注册失败：%s" % combo, "#C0392B")
+        self._update_tray_tooltip()
+        if self._model_popup is not None:
+            self._model_popup.hide()
+        self._update_model_button()
+
+    def on_quit(self):
+        unregister_hotkey()
+        if hasattr(self, "tray"):
+            self.tray.hide()
+        for worker in list(self._workers) + list(self._detail_workers):
+            try:
+                worker.wait(300)
+            except Exception:
+                pass
+        QApplication.quit()
+
+
+# ---------------------------------------------------------------- 详情 HTML
+
+def build_detail_html(d):
+    def esc(s):
+        return html.escape(str(s))
+
+    rows = []
+    if d.get("ipa"):
+        rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">音标&nbsp;&nbsp;</span>/%s/</p>' % esc(str(d["ipa"]).strip("/")))
+    if d.get("pos"):
+        rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">词性&nbsp;&nbsp;</span>%s</p>' % esc("，".join(d["pos"])))
+    if d.get("senses"):
+        rows.append('<p style="margin:8px 0 2px 0;color:#8A8F99">义项</p>')
+        rows.append("<ul style='margin:2px 0 2px 18px'>" + "".join("<li>%s</li>" % esc(x) for x in d["senses"]) + "</ul>")
+    if d.get("collocations"):
+        rows.append('<p style="margin:8px 0 2px 0;color:#8A8F99">搭配</p>')
+        rows.append("<p style='margin:2px 0'>%s</p>" % esc("；".join(d["collocations"])))
+    if d.get("examples"):
+        rows.append('<p style="margin:8px 0 2px 0;color:#8A8F99">例句</p>')
+        for ex in d["examples"]:
+            rows.append(
+                '<p style="margin:3px 0">%s<br><span style="color:#7A808A">%s</span></p>'
+                % (esc(ex.get("en", "")), esc(ex.get("zh", "")))
+            )
+    if not rows:
+        rows.append("<p>暂无详情</p>")
+    return (
+        "<div style='font-family:Microsoft YaHei UI,Segoe UI;font-size:13px;"
+        "line-height:1.55;color:#1F2329'>%s</div>" % "".join(rows)
+    )
+
+
+# ---------------------------------------------------------------- CLI
+
+def cli_main(argv):
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+    copy_flag = False
+    words = []
+    for arg in argv:
+        if arg in ("--copy", "-c"):
+            copy_flag = True
+        elif arg in ("-h", "--help"):
+            print(USAGE)
+            return 0
+        elif arg == "--version":
+            print(APP_VERSION)
+            return 0
+        else:
+            words.append(arg)
+    text = " ".join(words).strip()
+    if not text:
+        print(USAGE, file=sys.stderr)
+        return 2
+    cfg = load_config()
+    if not provider_chain(cfg):
+        print("未配置 API Key。先运行 pythonw qt.py，在托盘菜单打开「设置」。", file=sys.stderr)
+        return 2
+    try:
+        cands = translate_text(cfg, text)
+    except Exception as e:
+        print("翻译失败：%s" % e, file=sys.stderr)
+        return 1
+    out = "\n".join(cands)
+    print(out)
+    if copy_flag:
+        try:
+            copy_to_clipboard(out)
+        except Exception as e:
+            print("复制失败：%s" % e, file=sys.stderr)
+    append_history(text, cands)
+    return 0
+
+
+# ---------------------------------------------------------------- GUI 入口
+
+def gui_main():
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName(APP_NAME)
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyle("Fusion")
+    app.setFont(QFont("Microsoft YaHei UI", 10))
+
+    def _excepthook(exc_type, exc_value, exc_tb):
+        log("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+    sys.excepthook = _excepthook
+
+    if connect_existing():
+        return 0
+
+    QLocalServer.removeServer(SERVER_NAME)
+    server = QLocalServer()
+    if not server.listen(SERVER_NAME):
+        log("单实例服务监听失败：%s" % server.errorString())
+
+    cfg = load_config()
+    window = MainWindow(cfg)
+    app.setWindowIcon(window._make_icon())
+    if not server.isListening():
+        window.tray.showMessage(APP_NAME, "单实例监听失败，热键可能被占用", QSystemTrayIcon.Warning, 2500)
+
+    if server.isListening():
+        def _on_new_connection():
+            while server.hasPendingConnections():
+                conn = server.nextPendingConnection()
+                try:
+                    conn.waitForReadyRead(100)
+                    conn.readAll()
+                finally:
+                    conn.disconnectFromServer()
+            QTimer.singleShot(0, window.summon)
+
+        server.newConnection.connect(_on_new_connection)
+
+    app.aboutToQuit.connect(window.on_quit)
+
+    if not provider_chain(cfg):
+        QTimer.singleShot(500, window.open_settings)
+
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sys.exit(cli_main(sys.argv[1:]))
+    sys.exit(gui_main())

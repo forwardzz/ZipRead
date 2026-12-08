@@ -11,6 +11,8 @@
 
 底层直连 OpenAI 兼容接口（默认阿里云百炼 `qwen3.8-flash`，可切 DeepSeek 或任意自定义接口），使用你自己的 API Key。**查询文本只发送给你配置的那个接口，不经过其他服务器**；Key 与历史只存在本机。
 
+![演示：Alt+Q 输入「防抖」，按 1 把 debounce 复制到剪贴板](assets/demo.gif)
+
 ## 下载（免安装）
 
 到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-1.0.1-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。

@@ -2,3 +2,4 @@
 -r requirements.txt
 pytest>=8
 pyinstaller>=6
+pillow>=10          # tools/make_demo.py 生成 README 演示 GIF

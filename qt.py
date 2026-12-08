@@ -18,11 +18,14 @@ import datetime as _dt
 import html
 import json
 import os
+import queue
 import re
 import sys
+import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -1718,6 +1721,8 @@ class MainWindow(QWidget):
         self.detail = QTextBrowser()
         self.detail.setFixedHeight(200)
         self.detail.setOpenExternalLinks(False)
+        self.detail.setOpenLinks(False)
+        self.detail.anchorClicked.connect(self.on_detail_link)
         self.detail.hide()
         inner.addWidget(self.detail)
 
@@ -2311,8 +2316,13 @@ class MainWindow(QWidget):
             self._detail_workers.remove(worker)
         worker.deleteLater()
 
+    def on_detail_link(self, url):
+        raw = url.toString()
+        if raw.startswith("say:"):
+            speak_word(urllib.parse.unquote(raw[4:]))
+
     def _render_detail(self, data):
-        self.detail.setHtml(build_detail_html(data))
+        self.detail.setHtml(build_detail_html(data, self.result_query or ""))
         self.detail.show()
         self.detail_btn.setEnabled(True)
         self.detail_btn.setText("收起")
@@ -2590,15 +2600,69 @@ class MainWindow(QWidget):
         QApplication.quit()
 
 
+# ---------------------------------------------------------------- 发音（SAPI）
+
+_TTS_QUEUE = queue.Queue()
+_TTS_THREAD = None
+_TTS_LOCK = threading.Lock()
+
+
+def _tts_worker():
+    """独立线程播报：SAPI 创建与 Speak 都是同步阻塞，不能放 UI 线程。"""
+    try:
+        ctypes.windll.ole32.CoInitialize(None)
+    except Exception:
+        pass
+    voice = None
+    while True:
+        text = _TTS_QUEUE.get()
+        if text is None:
+            return
+        try:
+            if voice is None:
+                import comtypes.client
+                voice = comtypes.client.CreateObject("SAPI.SpVoice")
+            # Async=1：立即返回；Purge=2：打断上一条，连点不叠音
+            voice.Speak(text, 1 | 2)
+        except Exception as e:
+            log("发音失败：%s" % e)
+
+
+def speak_word(text):
+    """把文本交给播报线程；空文本或缺少 comtypes 时返回 False。"""
+    global _TTS_THREAD
+    text = (text or "").strip()
+    if not text:
+        return False
+    try:
+        import comtypes  # noqa: F401
+    except Exception as e:
+        log("发音不可用：缺少 comtypes（%s）" % e)
+        return False
+    with _TTS_LOCK:
+        if _TTS_THREAD is None or not _TTS_THREAD.is_alive():
+            _TTS_THREAD = threading.Thread(
+                target=_tts_worker, name="quicktranslate-tts", daemon=True)
+            _TTS_THREAD.start()
+        _TTS_QUEUE.put(text)
+    return True
+
+
 # ---------------------------------------------------------------- 详情 HTML
 
-def build_detail_html(d):
+def build_detail_html(d, word=""):
     def esc(s):
         return html.escape(str(s))
 
     rows = []
     if d.get("ipa"):
-        rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">音标&nbsp;&nbsp;</span>/%s/</p>' % esc(str(d["ipa"]).strip("/")))
+        say = ""
+        if word:
+            say = (' <a href="say:%s" title="朗读" '
+                   'style="text-decoration:none;color:#1F6FEB;font-size:12px">🔊 朗读</a>'
+                   % urllib.parse.quote(str(word), safe=""))
+        rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">音标&nbsp;&nbsp;</span>/%s/%s</p>'
+                    % (esc(str(d["ipa"]).strip("/")), say))
     if d.get("pos"):
         rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">词性&nbsp;&nbsp;</span>%s</p>' % esc("，".join(d["pos"])))
     if d.get("senses"):

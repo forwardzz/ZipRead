@@ -288,6 +288,32 @@ def test_build_detail_html_escapes_user_content():
     assert "<img src=x>" not in html_out
 
 
+def test_detail_html_speaker_link_only_with_word():
+    html_out = qt.build_detail_html({"ipa": "ˈfɔːlˌbæk"}, "fallback")
+    assert 'href="say:fallback"' in html_out
+    assert "音标" in html_out
+
+    plain = qt.build_detail_html({"ipa": "ˈfɔːlˌbæk"})
+    assert "say:" not in plain
+
+    spaced = qt.build_detail_html({"ipa": "teɪk ɒf"}, "take off")
+    assert 'href="say:take%20off"' in spaced
+
+
+def test_detail_link_dispatches_say_word(monkeypatch):
+    from PyQt5.QtCore import QUrl
+
+    spoken = []
+    monkeypatch.setattr(qt, "speak_word", lambda text: spoken.append(text) or True)
+    qt.MainWindow.on_detail_link(None, QUrl("say:take%20off"))
+    assert spoken == ["take off"]
+
+
+def test_speak_word_rejects_empty_text():
+    assert qt.speak_word("") is False
+    assert qt.speak_word("   ") is False
+
+
 # ---------------------------------------------------------------- CLI
 
 def test_cli_version_and_help(capsys):

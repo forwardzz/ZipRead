@@ -58,6 +58,63 @@ def test_settings_shows_key_error(qapp):
     dlg.deleteLater()
 
 
+def test_advanced_panel_collapsed_by_default(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({"api_key": "sk"}))
+    assert dlg.adv_panel.isHidden() is True
+    dlg.adv_btn.click()
+    assert dlg.adv_panel.isHidden() is False
+    dlg.adv_btn.click()
+    assert dlg.adv_panel.isHidden() is True
+    dlg.deleteLater()
+
+
+def test_advanced_config_roundtrip(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({"api_key": "sk-main"}))
+    dlg.hotkey.setText("Ctrl+Alt+Q")
+    dlg.timeout_spin.setValue(30)
+    dlg.cand_spin.setValue(2)
+    dlg.fb_enabled.setChecked(True)
+    dlg.fb_provider.setCurrentIndex(dlg.fb_provider.findData("opencode"))
+    dlg.fb_key.setText("sk-fb")
+    out = dlg.build_config()
+    assert out["hotkey"] == "Ctrl+Alt+Q"
+    assert out["timeout"] == 30
+    assert out["max_candidates"] == 2
+    assert out["fallback"]["enabled"] is True
+    assert out["fallback"]["provider"] == "opencode"
+    assert out["fallback"]["api_key"] == "sk-fb"
+    assert out["fallback"]["base_url"] == qt.PROVIDER_PRESETS["opencode"]["base_url"]
+    assert out["fallback"]["params"] == {"reasoning_effort": "none"}
+    dlg.deleteLater()
+
+
+def test_advanced_validation_blocks_save(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({"api_key": "sk-main"}))
+    dlg.hotkey.setText("Bad+")
+    dlg._save()
+    assert dlg.result() == 0
+    assert "热键" in dlg.status.text()
+
+    dlg.hotkey.setText("Alt+Q")
+    dlg.fb_enabled.setChecked(True)
+    dlg.fb_key.setText("")
+    dlg._save()
+    assert dlg.result() == 0
+    assert "备用" in dlg.status.text()
+    dlg.deleteLater()
+
+
+def test_advanced_fallback_fields_enabled_state(qapp):
+    cfg = qt._merge_config({"api_key": "sk-main"})
+    cfg["fallback"]["enabled"] = True
+    dlg = qt.SettingsDialog(cfg)
+    assert dlg.fb_key.isEnabled() is True
+    dlg.fb_enabled.setChecked(False)
+    assert dlg.fb_key.isEnabled() is False
+    assert dlg.fb_provider.isEnabled() is False
+    dlg.deleteLater()
+
+
 def test_window_symbols_do_not_send_request(win):
     win.translate("12345")
     assert win.mode == "empty"

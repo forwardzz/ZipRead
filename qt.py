@@ -35,7 +35,7 @@ from PyQt5.QtWidgets import (
     QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
     QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
-    QGraphicsDropShadowEffect,
+    QGraphicsDropShadowEffect, QSpinBox, QCheckBox,
 )
 
 APP_NAME = "QuickTranslate"
@@ -1006,6 +1006,61 @@ class SettingsDialog(QDialog):
         form.addRow("会话 ID", self.session)
         form.addRow("", self.test_row)
 
+        # 高级设置：默认折叠，避免把常用配置挤下去
+        self.adv_btn = QToolButton()
+        self.adv_btn.setObjectName("advBtn")
+        self.adv_btn.setText("高级设置 ▸")
+        self.adv_btn.setCursor(Qt.PointingHandCursor)
+        self.adv_btn.setCheckable(True)
+        self.adv_btn.setToolTip("热键、超时、候选数、备用服务商")
+        self.adv_btn.toggled.connect(self._toggle_advanced)
+
+        self.adv_panel = QWidget()
+        adv_form = QFormLayout(self.adv_panel)
+        adv_form.setContentsMargins(0, 6, 0, 0)
+        adv_form.setLabelAlignment(Qt.AlignRight)
+        adv_form.setHorizontalSpacing(14)
+        adv_form.setVerticalSpacing(8)
+
+        self.hotkey = QLineEdit(self.cfg.get("hotkey") or "Alt+Q")
+        self.hotkey.setPlaceholderText("Alt+Q，支持 Ctrl/Shift/Win 组合")
+        self.timeout_spin = QSpinBox()
+        self.timeout_spin.setRange(3, 120)
+        self.timeout_spin.setSuffix(" 秒")
+        self.timeout_spin.setValue(int(self.cfg.get("timeout") or 15))
+        self.cand_spin = QSpinBox()
+        self.cand_spin.setRange(1, 5)
+        self.cand_spin.setSuffix(" 个")
+        self.cand_spin.setValue(int(self.cfg.get("max_candidates") or 3))
+
+        fb = self.cfg.get("fallback") or {}
+        self.fb_enabled = QCheckBox("主服务商失败时自动尝试备用服务商")
+        self.fb_provider = QComboBox()
+        for key in ("dashscope", "opencode", "custom"):
+            self.fb_provider.addItem(PROVIDER_PRESETS[key]["label"], key)
+        idx = self.fb_provider.findData(fb.get("provider") or "opencode")
+        self.fb_provider.setCurrentIndex(max(0, idx))
+        self.fb_key = QLineEdit(fb.get("api_key") or "")
+        self.fb_key.setEchoMode(QLineEdit.Password)
+        self.fb_key.setPlaceholderText("备用服务商的 API Key")
+        self.fb_base = QLineEdit(fb.get("base_url") or "")
+        self.fb_model = QLineEdit(fb.get("model") or "")
+        self.fb_enabled.setChecked(bool(fb.get("enabled")))
+
+        adv_form.addRow("呼出热键", self.hotkey)
+        adv_form.addRow("请求超时", self.timeout_spin)
+        adv_form.addRow("候选数", self.cand_spin)
+        adv_form.addRow("", self.fb_enabled)
+        adv_form.addRow("备用服务商", self.fb_provider)
+        adv_form.addRow("备用 API Key", self.fb_key)
+        adv_form.addRow("备用 Base URL", self.fb_base)
+        adv_form.addRow("备用模型", self.fb_model)
+        self.adv_panel.hide()
+
+        self.fb_enabled.toggled.connect(self._sync_fallback_fields)
+        self.fb_provider.currentIndexChanged.connect(self._on_fallback_provider_changed)
+        self._sync_fallback_fields()
+
         self.cancel_btn = QPushButton("取消")
         self.cancel_btn.clicked.connect(self.reject)
         self.save_btn = QPushButton("保存")
@@ -1019,6 +1074,9 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 14)
         layout.addLayout(form)
+        layout.addSpacing(4)
+        layout.addWidget(self.adv_btn)
+        layout.addWidget(self.adv_panel)
         layout.addSpacing(6)
         layout.addLayout(buttons)
 
@@ -1039,6 +1097,23 @@ class SettingsDialog(QDialog):
     def _sync_session_visibility(self):
         self.session.setEnabled(self.provider.currentData() == "opencode")
 
+    def _toggle_advanced(self, checked):
+        self.adv_panel.setVisible(bool(checked))
+        self.adv_btn.setText("高级设置 ▾" if checked else "高级设置 ▸")
+        self.adjustSize()
+
+    def _sync_fallback_fields(self):
+        enabled = self.fb_enabled.isChecked()
+        for w in (self.fb_provider, self.fb_key, self.fb_base, self.fb_model):
+            w.setEnabled(enabled)
+
+    def _on_fallback_provider_changed(self):
+        key = self.fb_provider.currentData()
+        preset = PROVIDER_PRESETS.get(key) or {}
+        if key != "custom":
+            self.fb_base.setText(preset.get("base_url", ""))
+            self.fb_model.setText(preset.get("model", ""))
+
     def build_config(self):
         cfg = dict(self.cfg)
         key = self.provider.currentData()
@@ -1057,6 +1132,22 @@ class SettingsDialog(QDialog):
         if key == "opencode" and session:
             headers["x-opencode-session"] = session
         cfg["extra_headers"] = headers
+
+        cfg["hotkey"] = (self.hotkey.text() or "").strip() or "Alt+Q"
+        cfg["timeout"] = int(self.timeout_spin.value())
+        cfg["max_candidates"] = int(self.cand_spin.value())
+
+        fallback = dict(self.cfg.get("fallback") or {})
+        fb_provider = self.fb_provider.currentData()
+        fallback["enabled"] = self.fb_enabled.isChecked()
+        fallback["provider"] = fb_provider
+        fallback["api_key"] = self.fb_key.text().strip()
+        fallback["base_url"] = self.fb_base.text().strip()
+        fallback["model"] = self.fb_model.text().strip()
+        fallback["params"] = dict(
+            (PROVIDER_PRESETS.get(fb_provider) or {}).get("params") or {})
+        fallback["extra_headers"] = dict(fallback.get("extra_headers") or {})
+        cfg["fallback"] = fallback
         return cfg
 
     def _test(self):
@@ -1127,6 +1218,17 @@ class SettingsDialog(QDialog):
         if not self.base.text().strip() or not self.model.text().strip():
             self._set_status("Base URL 和模型不能为空", False)
             return
+        try:
+            parse_hotkey(self.hotkey.text())
+        except ValueError as e:
+            self._set_status(str(e), False)
+            return
+        if self.fb_enabled.isChecked():
+            if not (self.fb_key.text().strip() and self.fb_base.text().strip()
+                    and self.fb_model.text().strip()):
+                self._set_status(
+                    "备用服务商已启用，API Key、Base URL、模型都要填", False)
+                return
         self.accept()
 
 

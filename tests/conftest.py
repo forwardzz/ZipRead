@@ -51,7 +51,7 @@ def fake_chat(monkeypatch):
 
 @pytest.fixture(scope="session")
 def qapp():
-    from PyQt5.QtWidgets import QApplication
+    from qt import QApplication
 
     app = QApplication.instance()
     if app is None:

@@ -45,7 +45,7 @@ Compare it with `SHA256SUMS.txt` from the same release.
 ## Requirements
 
 - Windows 10/11, Python 3.10+ (the bundled `.venv` is 3.13; system Python is only for creating the environment and packaging).
-- The only runtime dependency is `PyQt5` — HTTP uses `urllib`, Win32 calls use `ctypes` (no `pywin32`, no `openai`).
+- The only runtime dependency is `PyQt6` — the source keeps a PyQt5 compatibility fallback; HTTP uses `urllib`, Win32 calls use `ctypes` (no `pywin32`, no `openai`).
 - An OpenAI-compatible endpoint; DashScope is the default and needs your own key.
 
 ```bat
@@ -127,7 +127,7 @@ pyinstaller --noconfirm --clean QuickTranslate.spec
 
 Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE), producing a ~22 MB binary. `dist\QuickTranslate.exe` runs on double-click; when launched with arguments from a terminal (`QuickTranslate.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
 
-> **conda users**: Anaconda's PyQt5 ships renamed `Qt5Core_conda.dll` files that PyInstaller cannot detect, producing an exe that fails with `ImportError: DLL load failed while importing QtCore`. Create a clean `python -m venv .venv`, `pip install PyQt5 pyinstaller`, and build there — that is how this repo's releases are built.
+> **conda users**: Anaconda's PyQt ships renamed `Qt6Core_conda.dll` files that PyInstaller cannot detect, producing an exe that fails with `ImportError: DLL load failed while importing QtCore`. Create a clean `python -m venv .venv`, `pip install PyQt6 pyinstaller`, and build there — that is how this repo's releases are built.
 
 ## Troubleshooting
 

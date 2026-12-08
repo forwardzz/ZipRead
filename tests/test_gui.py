@@ -146,7 +146,11 @@ def test_window_model_button_reflects_config(win):
 # ---------------------------------------------------------------- F7 领域前缀
 
 def _install_fake_worker(monkeypatch):
-    from PyQt5.QtCore import QObject, pyqtSignal
+    try:
+        from PyQt6.QtCore import QObject
+    except ImportError:
+        from PyQt5.QtCore import QObject
+    from qt import pyqtSignal
 
     calls = []
 
@@ -282,3 +286,28 @@ def test_main_appearance_switch_without_restart(qapp, monkeypatch):
     finally:
         w.hide()
         w.deleteLater()
+
+
+def test_fit_dialog_size_math():
+    # 100% 不缩；150%/175% 只压高度，宽度保持 520
+    assert qt.fit_dialog_size(520, 900, 1920, 1040) == (520, 900)
+    assert qt.fit_dialog_size(520, 900, 1280, 693) == (520, 613)
+    assert qt.fit_dialog_size(520, 900, 1097, 594) == (520, 514)
+    # 下限兜底
+    assert qt.fit_dialog_size(300, 200, 1920, 1040) == (420, 360)
+
+
+def test_settings_scrolls_instead_of_clipping(qapp):
+    try:
+        from PyQt6.QtTest import QTest
+    except ImportError:
+        from PyQt5.QtTest import QTest
+    dlg = qt.SettingsDialog(qt._merge_config({}), dark=True)
+    dlg._toggle_advanced(True)
+    dlg.show()
+    QTest.qWait(20)
+    avail = dlg.screen().availableGeometry()
+    assert dlg.height() <= max(360, avail.height() - 80)
+    assert dlg.scroll.verticalScrollBar().maximum() > 0
+    dlg.close()
+    dlg.deleteLater()

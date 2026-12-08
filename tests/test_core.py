@@ -301,7 +301,10 @@ def test_detail_html_speaker_link_only_with_word():
 
 
 def test_detail_link_dispatches_say_word(monkeypatch):
-    from PyQt5.QtCore import QUrl
+    try:
+        from PyQt6.QtCore import QUrl
+    except ImportError:
+        from PyQt5.QtCore import QUrl
 
     spoken = []
     monkeypatch.setattr(qt, "speak_word", lambda text: spoken.append(text) or True)
@@ -407,7 +410,7 @@ def test_parse_hotkey_alt_w():
 
 
 def test_clipboard_snapshot_restore_roundtrip(qapp):
-    from PyQt5.QtWidgets import QApplication
+    from qt import QApplication
 
     cb = QApplication.clipboard()
     cb.setText("before")
@@ -418,7 +421,7 @@ def test_clipboard_snapshot_restore_roundtrip(qapp):
 
 
 def test_capture_selection_detects_clipboard_change(qapp, monkeypatch):
-    from PyQt5.QtWidgets import QApplication
+    from qt import QApplication
 
     cb = QApplication.clipboard()
     cb.setText("old")
@@ -430,7 +433,7 @@ def test_capture_selection_detects_clipboard_change(qapp, monkeypatch):
 
 
 def test_capture_selection_no_change_returns_empty(qapp, monkeypatch):
-    from PyQt5.QtWidgets import QApplication
+    from qt import QApplication
 
     QApplication.clipboard().setText("same")
     monkeypatch.setattr(qt, "send_copy_shortcut", lambda: None)

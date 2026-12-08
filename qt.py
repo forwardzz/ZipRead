@@ -29,18 +29,118 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from PyQt5.QtCore import (
-    Qt, QPoint, QTimer, QThread, pyqtSignal, QAbstractNativeEventFilter, QEvent, QSize,
-    QMimeData, QByteArray,
-)
-from PyQt5.QtNetwork import QLocalServer, QLocalSocket
-from PyQt5.QtGui import QIcon, QFont, QColor, QPalette, QPainter, QPixmap, QCursor
-from PyQt5.QtWidgets import (
-    QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
-    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
-    QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
-    QGraphicsDropShadowEffect, QSpinBox, QCheckBox,
-)
+try:  # Qt 6 / PyQt6：v2.0 主线
+    from PyQt6.QtCore import (
+        Qt as _Qt, QPoint, QTimer, QThread, pyqtSignal,
+        QAbstractNativeEventFilter, QEvent, QSize, QMimeData, QByteArray,
+    )
+    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+    from PyQt6.QtGui import (
+        QIcon, QFont, QColor, QPalette, QPainter, QPixmap, QCursor, QAction,
+    )
+    from PyQt6.QtWidgets import (
+        QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
+        QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
+        QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
+        QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea,
+    )
+    QT6 = True
+except ImportError:  # Qt 5 / PyQt5：兼容旧环境
+    from PyQt5.QtCore import (
+        Qt as _Qt, QPoint, QTimer, QThread, pyqtSignal,
+        QAbstractNativeEventFilter, QEvent, QSize, QMimeData, QByteArray,
+    )
+    from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+    from PyQt5.QtGui import QIcon, QFont, QColor, QPalette, QPainter, QPixmap, QCursor
+    from PyQt5.QtWidgets import (
+        QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
+        QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
+        QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
+        QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea,
+    )
+    QT6 = False
+
+# QFrame.NoFrame 在 PyQt6 里挪进了 QFrame.Shape
+FRAME_NONE = getattr(QFrame, "NoFrame", None) or QFrame.Shape.NoFrame
+try:
+    ANTIALIASING = QPainter.RenderHint.Antialiasing  # PyQt6
+except AttributeError:
+    ANTIALIASING = QPainter.Antialiasing  # PyQt5
+
+if QT6:
+    import enum as _enum
+
+    _QT_ENUM_TYPES = [
+        _t for _t in (getattr(_Qt, _n) for _n in dir(_Qt))
+        if isinstance(_t, type) and issubclass(_t, _enum.Enum)
+    ]
+
+    class _QtMeta(type):
+        """PyQt6 不再允许 Qt.AlignCenter 这类非限定枚举；这里做一次兼容映射。"""
+
+        def __getattr__(cls, name):
+            for enum_type in _QT_ENUM_TYPES:
+                if name in enum_type.__members__:
+                    return enum_type[name]
+            raise AttributeError("Qt 没有成员 %s" % name)
+
+    class Qt(metaclass=_QtMeta):
+        pass
+
+    DIALOG_ACCEPTED = int(QDialog.DialogCode.Accepted)
+    ECHO_PASSWORD = QLineEdit.EchoMode.Password
+    MB_YES = QMessageBox.StandardButton.Yes
+    MB_NO = QMessageBox.StandardButton.No
+    FONT_WEIGHT_BOLD = int(QFont.Weight.Bold)
+    TRAY_DOUBLE_CLICK = QSystemTrayIcon.ActivationReason.DoubleClick
+    TRAY_TRIGGER = QSystemTrayIcon.ActivationReason.Trigger
+    TRAY_INFORMATION = QSystemTrayIcon.MessageIcon.Information
+    TRAY_WARNING = QSystemTrayIcon.MessageIcon.Warning
+    EVENT_KEY_PRESS = QEvent.Type.KeyPress
+    EVENT_WINDOW_DEACTIVATE = QEvent.Type.WindowDeactivate
+    POLICY_FIXED = QSizePolicy.Policy.Fixed
+    POLICY_EXPANDING = QSizePolicy.Policy.Expanding
+    PALETTE_WINDOW = QPalette.ColorRole.Window
+    PALETTE_WINDOW_TEXT = QPalette.ColorRole.WindowText
+    PALETTE_BASE = QPalette.ColorRole.Base
+    PALETTE_ALTERNATE_BASE = QPalette.ColorRole.AlternateBase
+    PALETTE_TEXT = QPalette.ColorRole.Text
+    PALETTE_BUTTON = QPalette.ColorRole.Button
+    PALETTE_BUTTON_TEXT = QPalette.ColorRole.ButtonText
+    PALETTE_HIGHLIGHT = QPalette.ColorRole.Highlight
+    PALETTE_HIGHLIGHTED_TEXT = QPalette.ColorRole.HighlightedText
+    PALETTE_TOOLTIP_BASE = QPalette.ColorRole.ToolTipBase
+    PALETTE_TOOLTIP_TEXT = QPalette.ColorRole.ToolTipText
+    PALETTE_PLACEHOLDER = QPalette.ColorRole.PlaceholderText
+    PALETTE_DISABLED = QPalette.ColorGroup.Disabled
+else:
+    Qt = _Qt
+    DIALOG_ACCEPTED = getattr(QDialog, "Accepted")
+    ECHO_PASSWORD = getattr(QLineEdit, "Password")
+    MB_YES = getattr(QMessageBox, "Yes")
+    MB_NO = getattr(QMessageBox, "No")
+    FONT_WEIGHT_BOLD = getattr(QFont, "Bold")
+    TRAY_DOUBLE_CLICK = getattr(QSystemTrayIcon, "DoubleClick")
+    TRAY_TRIGGER = getattr(QSystemTrayIcon, "Trigger")
+    TRAY_INFORMATION = getattr(QSystemTrayIcon, "Information")
+    TRAY_WARNING = getattr(QSystemTrayIcon, "Warning")
+    EVENT_KEY_PRESS = getattr(QEvent, "KeyPress")
+    EVENT_WINDOW_DEACTIVATE = getattr(QEvent, "WindowDeactivate")
+    POLICY_FIXED = getattr(QSizePolicy, "Fixed")
+    POLICY_EXPANDING = getattr(QSizePolicy, "Expanding")
+    PALETTE_WINDOW = getattr(QPalette, "Window")
+    PALETTE_WINDOW_TEXT = getattr(QPalette, "WindowText")
+    PALETTE_BASE = getattr(QPalette, "Base")
+    PALETTE_ALTERNATE_BASE = getattr(QPalette, "AlternateBase")
+    PALETTE_TEXT = getattr(QPalette, "Text")
+    PALETTE_BUTTON = getattr(QPalette, "Button")
+    PALETTE_BUTTON_TEXT = getattr(QPalette, "ButtonText")
+    PALETTE_HIGHLIGHT = getattr(QPalette, "Highlight")
+    PALETTE_HIGHLIGHTED_TEXT = getattr(QPalette, "HighlightedText")
+    PALETTE_TOOLTIP_BASE = getattr(QPalette, "ToolTipBase")
+    PALETTE_TOOLTIP_TEXT = getattr(QPalette, "ToolTipText")
+    PALETTE_PLACEHOLDER = getattr(QPalette, "PlaceholderText")
+    PALETTE_DISABLED = getattr(QPalette, "Disabled")
 
 APP_NAME = "QuickTranslate"
 APP_VERSION = "1.0.1"
@@ -230,21 +330,21 @@ def toast_color(dark, color):
 def app_palette(t):
     """深色下让 QMessageBox / 菜单等原生控件也读得清。"""
     p = QPalette()
-    p.setColor(QPalette.Window, QColor(t["window_bg"]))
-    p.setColor(QPalette.WindowText, QColor(t["text"]))
-    p.setColor(QPalette.Base, QColor(t["field_bg"]))
-    p.setColor(QPalette.AlternateBase, QColor(t["detail_bg"]))
-    p.setColor(QPalette.Text, QColor(t["text"]))
-    p.setColor(QPalette.Button, QColor(t["button_bg"]))
-    p.setColor(QPalette.ButtonText, QColor(t["button_text"]))
-    p.setColor(QPalette.Highlight, QColor(t["selected"]))
-    p.setColor(QPalette.HighlightedText, QColor(t["text"]))
-    p.setColor(QPalette.ToolTipBase, QColor(t["field_bg"]))
-    p.setColor(QPalette.ToolTipText, QColor(t["text"]))
-    p.setColor(QPalette.Disabled, QPalette.Text, QColor(t["subtext"]))
-    p.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(t["subtext"]))
+    p.setColor(PALETTE_WINDOW, QColor(t["window_bg"]))
+    p.setColor(PALETTE_WINDOW_TEXT, QColor(t["text"]))
+    p.setColor(PALETTE_BASE, QColor(t["field_bg"]))
+    p.setColor(PALETTE_ALTERNATE_BASE, QColor(t["detail_bg"]))
+    p.setColor(PALETTE_TEXT, QColor(t["text"]))
+    p.setColor(PALETTE_BUTTON, QColor(t["button_bg"]))
+    p.setColor(PALETTE_BUTTON_TEXT, QColor(t["button_text"]))
+    p.setColor(PALETTE_HIGHLIGHT, QColor(t["selected"]))
+    p.setColor(PALETTE_HIGHLIGHTED_TEXT, QColor(t["text"]))
+    p.setColor(PALETTE_TOOLTIP_BASE, QColor(t["field_bg"]))
+    p.setColor(PALETTE_TOOLTIP_TEXT, QColor(t["text"]))
+    p.setColor(PALETTE_DISABLED, PALETTE_TEXT, QColor(t["subtext"]))
+    p.setColor(PALETTE_DISABLED, PALETTE_BUTTON_TEXT, QColor(t["subtext"]))
     try:
-        p.setColor(QPalette.PlaceholderText, QColor(t["subtext"]))
+        p.setColor(PALETTE_PLACEHOLDER, QColor(t["subtext"]))
     except Exception:
         pass
     return p
@@ -1263,6 +1363,16 @@ class TestWorker(QThread):
 
 # ---------------------------------------------------------------- 设置窗口
 
+def fit_dialog_size(width, height, avail_width, avail_height,
+                    min_width=420, min_height=360):
+    """把窗口希望尺寸夹到屏幕可用区内，避免 150%/175% 缩放下被裁切。"""
+    max_w = max(int(min_width), int(avail_width) - 40)
+    max_h = max(int(min_height), int(avail_height) - 80)
+    w = min(max(int(width), int(min_width)), max_w)
+    h = min(max(int(height), int(min_height)), max_h)
+    return int(w), int(h)
+
+
 class SettingsDialog(QDialog):
     def __init__(self, cfg, parent=None, dark=None):
         super().__init__(parent)
@@ -1290,7 +1400,7 @@ class SettingsDialog(QDialog):
         self.appearance.setCurrentIndex(max(0, idx))
 
         self.key = QLineEdit(self.cfg.get("api_key", ""))
-        self.key.setEchoMode(QLineEdit.Password)
+        self.key.setEchoMode(ECHO_PASSWORD)
         self.key.setPlaceholderText("粘贴你自己的 API Key")
 
         self.base = QLineEdit(self.cfg.get("base_url", ""))
@@ -1356,7 +1466,7 @@ class SettingsDialog(QDialog):
         idx = self.fb_provider.findData(fb.get("provider") or "opencode")
         self.fb_provider.setCurrentIndex(max(0, idx))
         self.fb_key = QLineEdit(fb.get("api_key") or "")
-        self.fb_key.setEchoMode(QLineEdit.Password)
+        self.fb_key.setEchoMode(ECHO_PASSWORD)
         self.fb_key.setPlaceholderText("备用服务商的 API Key")
         self.fb_base = QLineEdit(fb.get("base_url") or "")
         self.fb_model = QLineEdit(fb.get("model") or "")
@@ -1387,12 +1497,25 @@ class SettingsDialog(QDialog):
         buttons.addWidget(self.cancel_btn)
         buttons.addWidget(self.save_btn)
 
+        content = QWidget()
+        content_lay = QVBoxLayout(content)
+        content_lay.setContentsMargins(0, 0, 0, 0)
+        content_lay.addLayout(form)
+        content_lay.addSpacing(4)
+        content_lay.addWidget(self.adv_btn)
+        content_lay.addWidget(self.adv_panel)
+        content_lay.addStretch(1)
+
+        # 高缩放下内容可能高于屏幕，用滚动区兜底，保证底部按钮始终可点。
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(FRAME_NONE)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setWidget(content)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 14)
-        layout.addLayout(form)
-        layout.addSpacing(4)
-        layout.addWidget(self.adv_btn)
-        layout.addWidget(self.adv_panel)
+        layout.addWidget(self.scroll, 1)
         layout.addSpacing(6)
         layout.addLayout(buttons)
 
@@ -1401,6 +1524,7 @@ class SettingsDialog(QDialog):
         self._test_worker = None
         if self.cfg.get("_key_error"):
             self._set_status(self.cfg["_key_error"], False)
+        self._fit_to_available()
 
     def _on_provider_changed(self):
         key = self.provider.currentData()
@@ -1416,7 +1540,16 @@ class SettingsDialog(QDialog):
     def _toggle_advanced(self, checked):
         self.adv_panel.setVisible(bool(checked))
         self.adv_btn.setText("高级设置 ▾" if checked else "高级设置 ▸")
-        self.adjustSize()
+        self._fit_to_available()
+
+    def _fit_to_available(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        self.resize(*fit_dialog_size(
+            self.sizeHint().width(), self.sizeHint().height(),
+            avail.width(), avail.height()))
 
     def _sync_fallback_fields(self):
         enabled = self.fb_enabled.isChecked()
@@ -1564,7 +1697,14 @@ class HistoryDialog(QDialog):
         super().__init__(parent)
         self._dark = bool(dark)
         self.setWindowTitle("翻译历史")
-        self.resize(620, 420)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(*fit_dialog_size(
+                620, 420, avail.width(), avail.height(),
+                min_width=420, min_height=300))
+        else:
+            self.resize(620, 420)
         self.setStyleSheet(history_qss(theme_colors(self._dark)))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 12)
@@ -1612,8 +1752,8 @@ class HistoryDialog(QDialog):
     def _clear(self):
         if QMessageBox.question(
             self, "清空历史", "确定清空全部翻译历史？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        ) != QMessageBox.Yes:
+            MB_YES | MB_NO, MB_NO,
+        ) != MB_YES:
             return
         try:
             HISTORY_PATH.unlink()
@@ -1667,7 +1807,7 @@ class ModelPopup(QWidget):
         self.default_btn.setCursor(Qt.PointingHandCursor)
         self.default_btn.setFocusPolicy(Qt.NoFocus)
         self.default_btn.setFixedWidth(self.RIGHT_W)
-        self.default_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.default_btn.setSizePolicy(POLICY_FIXED, POLICY_EXPANDING)
         self.default_btn.clicked.connect(self._on_set_default)
         body.addWidget(self.default_btn)
         outer.addLayout(body)
@@ -2031,12 +2171,12 @@ class MainWindow(QWidget):
         pm = QPixmap(64, 64)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(ANTIALIASING)
         p.setBrush(QColor("#30353E" if dark else "#2F6BFF"))
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(2, 2, 60, 60, 14, 14)
         p.setPen(QColor("#E8EAED" if dark else "#FFFFFF"))
-        p.setFont(QFont("Microsoft YaHei UI", 26, QFont.Bold))
+        p.setFont(QFont("Microsoft YaHei UI", 26, FONT_WEIGHT_BOLD))
         p.drawText(pm.rect(), Qt.AlignCenter, "译")
         p.end()
         return QIcon(pm)
@@ -2071,7 +2211,7 @@ class MainWindow(QWidget):
         self.tray.show()
 
     def _on_tray_activated(self, reason):
-        if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
+        if reason in (TRAY_DOUBLE_CLICK, TRAY_TRIGGER):
             self.summon()
 
     def _toggle_autostart(self, checked):
@@ -2641,7 +2781,7 @@ class MainWindow(QWidget):
         self.hint.setText(text)
 
     def eventFilter(self, obj, event):
-        if obj is self.input and event.type() == QEvent.KeyPress:
+        if obj is self.input and event.type() == EVENT_KEY_PRESS:
             key = event.key()
             if key == Qt.Key_Escape:
                 if self.detail.isVisible():
@@ -2685,7 +2825,7 @@ class MainWindow(QWidget):
         super().keyPressEvent(event)
 
     def event(self, event):
-        if event.type() == QEvent.WindowDeactivate:
+        if event.type() == EVENT_WINDOW_DEACTIVATE:
             QTimer.singleShot(150, self._maybe_hide)
         return super().event(event)
 
@@ -2739,7 +2879,7 @@ class MainWindow(QWidget):
         try:
             dialog = SettingsDialog(self.cfg, None, self._dark)
             self._present_dialog(dialog)
-            if dialog.exec_() == QDialog.Accepted:
+            if dialog.exec() == DIALOG_ACCEPTED:
                 cfg = dialog.build_config()
                 try:
                     save_config(cfg)
@@ -2751,7 +2891,7 @@ class MainWindow(QWidget):
                     return
                 self.apply_config(cfg)
                 if hasattr(self, "tray"):
-                    self.tray.showMessage(APP_NAME, "设置已保存", QSystemTrayIcon.Information, 1500)
+                    self.tray.showMessage(APP_NAME, "设置已保存", TRAY_INFORMATION, 1500)
         finally:
             self._modal_open = False
             if was_visible and not self.isVisible():
@@ -2764,7 +2904,7 @@ class MainWindow(QWidget):
         try:
             dialog = HistoryDialog(None, self._history, self._dark)
             self._present_dialog(dialog)
-            dialog.exec_()
+            dialog.exec()
             self._history = load_history()
         finally:
             self._modal_open = False
@@ -2978,8 +3118,9 @@ def cli_main(argv):
 # ---------------------------------------------------------------- GUI 入口
 
 def gui_main():
-    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    if not QT6:  # Qt 6 默认启用高 DPI，这两个属性已被移除
+        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
@@ -3004,7 +3145,7 @@ def gui_main():
     window = MainWindow(cfg)
     app.setWindowIcon(window._make_icon())
     if not server.isListening():
-        window.tray.showMessage(APP_NAME, "单实例监听失败，热键可能被占用", QSystemTrayIcon.Warning, 2500)
+        window.tray.showMessage(APP_NAME, "单实例监听失败，热键可能被占用", TRAY_WARNING, 2500)
 
     if server.isListening():
         def _on_new_connection():
@@ -3023,12 +3164,12 @@ def gui_main():
 
     if cfg.get("_key_error"):
         window.tray.showMessage(
-            APP_NAME, cfg["_key_error"], QSystemTrayIcon.Warning, 6000,
+            APP_NAME, cfg["_key_error"], TRAY_WARNING, 6000,
         )
     if not provider_chain(cfg):
         QTimer.singleShot(500, window.open_settings)
 
-    return app.exec_()
+    return app.exec()
 
 
 if __name__ == "__main__":

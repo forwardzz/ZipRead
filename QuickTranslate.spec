@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 打包配置（F4：体积瘦身）。
+"""PyInstaller 打包配置（F4 瘦身，F15 切 PyQt6）。
 
-只依赖 PyQt5 + 标准库；显式排除使用不到的 Qt 模块，并在 Analysis 之后
-剔除 PyQt5 hook 顺带收集进来的 Qml/Quick/Svg/ANGLE/OpenSSL 等大文件。
-瘦身依据见 README「打包」一节与 docs/功能开发计划.md F4。
+源码同时支持 PyQt6 / PyQt5，打包主线用 PyQt6：显式排除用不到的 Qt 模块，
+并在 Analysis 之后剔除 Qt6 hook 顺带收集进来的 Qml/Quick/Svg/ANGLE/翻译等大文件。
+瘦身依据见 README「打包」一节与 docs/功能开发计划.md F4 / F15。
 """
 
 excludes = [
@@ -11,9 +11,9 @@ excludes = [
     'openai', 'win32', 'pythoncom', 'pywintypes',
     'tkinter', 'unittest', 'doctest', 'pydoc', 'lib2to3',
     # 用不到的 Qt 模块
-    'PyQt5.QtPrintSupport', 'PyQt5.QtSvg',
-    'PyQt5.QtQml', 'PyQt5.QtQuick', 'PyQt5.QtTest', 'PyQt5.QtSql',
-    'PyQt5.QtXml', 'PyQt5.QtOpenGL', 'PyQt5.QtDBus', 'PyQt5.QtWebSockets',
+    'PyQt6.QtPrintSupport', 'PyQt6.QtSvg',
+    'PyQt6.QtQml', 'PyQt6.QtQuick', 'PyQt6.QtTest', 'PyQt6.QtSql',
+    'PyQt6.QtXml', 'PyQt6.QtOpenGL', 'PyQt6.QtDBus', 'PyQt6.QtWebSockets',
 ]
 
 a = Analysis(
@@ -30,12 +30,12 @@ a = Analysis(
     optimize=0,
 )
 
-# PyQt5 的 hook 会把 Qt5/bin 下全部 DLL 收进来。这里按文件名剔除：
+# Qt6 的 hook 会把 Qt6/bin 下全部 DLL 收进来。这里按文件名剔除：
 # - Qml/Quick/Svg/WebSockets：本项目不用
 # - opengl32sw / libGLESv2 / libEGL / d3dcompiler_47：ANGLE/软件 OpenGL，纯 Widgets 不需要
-# Qt5Network 必须保留：单实例靠 QLocalServer/QLocalSocket，连带 libcrypto/libssl 一起保留
+# Qt6Network 必须保留：单实例靠 QLocalServer/QLocalSocket，连带 libcrypto/libssl 一起保留
 _DROP_BINARIES = (
-    'qt5qml', 'qt5qmlmodels', 'qt5quick', 'qt5svg', 'qt5websockets',
+    'qt6qml', 'qt6qmlmodels', 'qt6quick', 'qt6svg', 'qt6websockets',
     'opengl32sw', 'libglesv2', 'libegl', 'd3dcompiler_47',
 )
 a.binaries = [
@@ -58,7 +58,7 @@ a.binaries = [
 # Qt 自带翻译文件用不上（界面全是自绘中文/英文）
 a.datas = [
     d for d in a.datas
-    if '/qt5/translations/' not in d[0].replace('\\', '/').lower()
+    if '/qt6/translations/' not in d[0].replace('\\', '/').lower()
 ]
 
 pyz = PYZ(a.pure)

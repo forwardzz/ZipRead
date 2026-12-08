@@ -45,7 +45,7 @@ certutil -hashfile QuickTranslate-1.0.1-win64.exe SHA256
 ## 环境
 
 - Windows 10/11，Python 3.10+（仓库自带 `.venv` 为 3.13；系统 Python 只在建环境/打包时用）。
-- 依赖只有 `PyQt5`（HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
+- 依赖只有 `PyQt6`（源码保留 PyQt5 兼容回退；HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
 - 有可用的 OpenAI 兼容翻译接口；默认走 DashScope，需要自己的 API Key。
 
 ```bat
@@ -127,7 +127,7 @@ pyinstaller --noconfirm --clean QuickTranslate.spec
 
 打包参数集中在 `QuickTranslate.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，产物约 22 MB。生成的 `dist\QuickTranslate.exe` 可直接双击；从终端带参数运行（`QuickTranslate.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
 
-> **conda 用户注意**：anaconda 自带的 PyQt5 用的是改名后的 `Qt5Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt5 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
+> **conda 用户注意**：anaconda 自带的 PyQt 用的是改名后的 `Qt6Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt6 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
 
 ## 常见问题
 

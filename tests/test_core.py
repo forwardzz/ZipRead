@@ -314,6 +314,39 @@ def test_speak_word_rejects_empty_text():
     assert qt.speak_word("   ") is False
 
 
+# ---------------------------------------------------------------- 主题
+
+def test_resolve_dark_modes(monkeypatch):
+    assert qt.resolve_dark({"appearance": "dark"}) is True
+    assert qt.resolve_dark({"appearance": "light"}) is False
+    monkeypatch.setattr(qt, "detect_system_dark", lambda: True)
+    assert qt.resolve_dark({"appearance": "system"}) is True
+    assert qt.resolve_dark({}) is True
+
+
+def test_theme_colors_and_qss():
+    light = qt.theme_colors(False)
+    dark = qt.theme_colors(True)
+    assert light["text"] != dark["text"]
+    assert "#1E2126" in qt.main_qss(dark)
+    assert "#FCFCFD" in qt.main_qss(light)
+    assert "#1E2126" not in qt.main_qss(light)
+
+
+def test_toast_color_maps_dark_variants():
+    assert qt.toast_color(True, "#C0392B") == "#F08A85"
+    assert qt.toast_color(True, "#1E8E3E") == "#6FCF97"
+    assert qt.toast_color(False, "#C0392B") == "#C0392B"
+    assert qt.toast_color(True, "#ABCDEF") == "#ABCDEF"
+
+
+def test_detail_html_dark_uses_theme_text():
+    dark_html = qt.build_detail_html({"ipa": "x", "senses": ["义项"]}, dark=True)
+    light_html = qt.build_detail_html({"ipa": "x", "senses": ["义项"]})
+    assert qt.THEMES["dark"]["text"] in dark_html
+    assert qt.THEMES["light"]["text"] in light_html
+
+
 # ---------------------------------------------------------------- CLI
 
 def test_cli_version_and_help(capsys):

@@ -34,7 +34,7 @@ from PyQt5.QtCore import (
     QMimeData, QByteArray,
 )
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
-from PyQt5.QtGui import QIcon, QFont, QColor, QPainter, QPixmap, QCursor
+from PyQt5.QtGui import QIcon, QFont, QColor, QPalette, QPainter, QPixmap, QCursor
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
@@ -109,6 +109,7 @@ MODEL_CHOICES = {
 
 DEFAULT_CONFIG = {
     "version": 1,
+    "appearance": "system",
     "provider": "dashscope",
     "api_key": "",
     "base_url": PROVIDER_PRESETS["dashscope"]["base_url"],
@@ -134,6 +135,233 @@ DEFAULT_CONFIG = {
 
 # ---------------------------------------------------------------- 提示词层（G1）
 # 方向 × 领域 组合成 system prompt，避免以后每个领域复制一段提示词。
+
+# ---------------------------------------------------------------- 主题与外观
+
+APPEARANCE_OPTIONS = (("system", "跟随系统"), ("light", "浅色"), ("dark", "深色"))
+
+THEMES = {
+    "light": {
+        "window_bg": "#FCFCFD",
+        "border": "#E1E4EA",
+        "text": "#1F2329",
+        "subtext": "#8A8F99",
+        "field_bg": "#FFFFFF",
+        "field_border": "#D9DEE7",
+        "hover": "#F0F3F8",
+        "selected": "#E9F0FF",
+        "detail_bg": "#F6F7F9",
+        "scroll": "#C9CED8",
+        "button_bg": "#FFFFFF",
+        "button_text": "#333333",
+        "accent": "#2F6BFF",
+        "accent_hover": "#2557D6",
+        "danger": "#C0392B",
+        "success": "#1E8E3E",
+        "link": "#1F6FEB",
+        "list_hover": "#F2F4F8",
+        "shadow": 55,
+        "menu_bg": "#FFFFFF",
+    },
+    "dark": {
+        "window_bg": "#1E2126",
+        "border": "#343A43",
+        "text": "#E8EAED",
+        "subtext": "#9AA0A8",
+        "field_bg": "#262A31",
+        "field_border": "#3A404A",
+        "hover": "#2E343D",
+        "selected": "#2A3B5C",
+        "detail_bg": "#22262C",
+        "scroll": "#4A5260",
+        "button_bg": "#262A31",
+        "button_text": "#E8EAED",
+        "accent": "#5B8DEF",
+        "accent_hover": "#4677D4",
+        "danger": "#F08A85",
+        "success": "#6FCF97",
+        "link": "#7FA8FF",
+        "list_hover": "#2E343D",
+        "shadow": 120,
+        "menu_bg": "#262A31",
+    },
+}
+
+# 提示文字颜色是按浅色写死的，深色下映射到提亮版本
+_TOAST_DARK = {
+    "#1E8E3E": "#6FCF97",
+    "#C0392B": "#F08A85",
+    "#8A8F99": "#9AA0A8",
+    "#2F6BFF": "#7FA8FF",
+}
+
+
+def detect_system_dark():
+    """读 Windows 的应用主题：AppsUseLightTheme=0 表示深色。"""
+    try:
+        import winreg
+        path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+        return int(value) == 0
+    except Exception:
+        return False
+
+
+def resolve_dark(cfg):
+    mode = str((cfg or {}).get("appearance") or "system").lower()
+    if mode == "dark":
+        return True
+    if mode == "light":
+        return False
+    return detect_system_dark()
+
+
+def theme_colors(dark=False):
+    return THEMES["dark" if dark else "light"]
+
+
+def toast_color(dark, color):
+    if dark:
+        return _TOAST_DARK.get(str(color).upper(), color)
+    return color
+
+
+def app_palette(t):
+    """深色下让 QMessageBox / 菜单等原生控件也读得清。"""
+    p = QPalette()
+    p.setColor(QPalette.Window, QColor(t["window_bg"]))
+    p.setColor(QPalette.WindowText, QColor(t["text"]))
+    p.setColor(QPalette.Base, QColor(t["field_bg"]))
+    p.setColor(QPalette.AlternateBase, QColor(t["detail_bg"]))
+    p.setColor(QPalette.Text, QColor(t["text"]))
+    p.setColor(QPalette.Button, QColor(t["button_bg"]))
+    p.setColor(QPalette.ButtonText, QColor(t["button_text"]))
+    p.setColor(QPalette.Highlight, QColor(t["selected"]))
+    p.setColor(QPalette.HighlightedText, QColor(t["text"]))
+    p.setColor(QPalette.ToolTipBase, QColor(t["field_bg"]))
+    p.setColor(QPalette.ToolTipText, QColor(t["text"]))
+    p.setColor(QPalette.Disabled, QPalette.Text, QColor(t["subtext"]))
+    p.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(t["subtext"]))
+    try:
+        p.setColor(QPalette.PlaceholderText, QColor(t["subtext"]))
+    except Exception:
+        pass
+    return p
+
+
+def main_qss(t):
+    return """
+        #panel { background: %(window_bg)s; border: 1px solid %(border)s; border-radius: 14px; }
+        QLineEdit {
+            border: none; background: transparent; color: %(text)s;
+            font-size: 16px; selection-background-color: %(selected)s;
+        }
+        #hint { color: %(subtext)s; font-size: 11px; }
+        #modelBtn {
+            border: none; background: transparent; color: %(subtext)s;
+            font-size: 11px; padding: 0 4px; border-radius: 6px;
+        }
+        #modelBtn:hover { background: %(hover)s; color: %(text)s; }
+        #modelBtn::menu-indicator { image: none; width: 0; }
+        #historyTitle { color: %(subtext)s; font-size: 11px; }
+        #clearBtn {
+            border: none; background: transparent; color: %(subtext)s;
+            font-size: 11px; padding: 0 6px; border-radius: 5px;
+        }
+        #clearBtn:hover { background: %(selected)s; color: %(danger)s; }
+        #detailBtn {
+            border: none; background: %(hover)s; color: %(button_text)s;
+            border-radius: 6px; padding: 0 10px; font-size: 11px;
+        }
+        #detailBtn:hover { background: %(selected)s; }
+        #detailBtn:disabled { color: %(subtext)s; }
+        QListWidget {
+            background: transparent; border: none; outline: none;
+            font-size: 15px; color: %(text)s;
+        }
+        QListWidget::item { padding: 0 8px; border-radius: 6px; }
+        QListWidget::item:selected { background: %(selected)s; color: %(text)s; }
+        QListWidget::item:hover { background: %(list_hover)s; }
+        QScrollBar:vertical { width: 6px; background: transparent; }
+        QScrollBar::handle:vertical { background: %(scroll)s; border-radius: 3px; min-height: 20px; }
+    """ % t
+
+
+def detail_qss(t):
+    return """
+        QTextBrowser {
+            border: none; background: %(detail_bg)s; border-radius: 8px;
+            padding: 6px; color: %(text)s;
+        }
+        QScrollBar:vertical { width: 6px; background: transparent; }
+        QScrollBar::handle:vertical { background: %(scroll)s; border-radius: 3px; min-height: 20px; }
+    """ % t
+
+
+def settings_qss(t):
+    return """
+        QDialog { background: %(window_bg)s; }
+        QLabel { color: %(text)s; font-size: 13px; }
+        QLineEdit, QComboBox, QSpinBox {
+            border: 1px solid %(field_border)s; border-radius: 6px; padding: 5px 8px;
+            background: %(field_bg)s; color: %(text)s; font-size: 13px; min-height: 20px;
+        }
+        QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: %(accent)s; }
+        QComboBox QAbstractItemView {
+            background: %(field_bg)s; color: %(text)s;
+            selection-background-color: %(selected)s; selection-color: %(text)s;
+        }
+        QCheckBox { color: %(text)s; font-size: 13px; }
+        QPushButton {
+            border: 1px solid %(field_border)s; border-radius: 6px; padding: 5px 14px;
+            background: %(button_bg)s; color: %(button_text)s; font-size: 13px;
+        }
+        QPushButton:hover { background: %(hover)s; }
+        QPushButton#primary { background: %(accent)s; color: #FFFFFF; border-color: %(accent)s; }
+        QPushButton#primary:hover { background: %(accent_hover)s; }
+        QToolButton#advBtn {
+            border: none; background: transparent; color: %(subtext)s;
+            font-size: 12px; padding: 2px 0; text-align: left;
+        }
+        QToolButton#advBtn:hover { color: %(accent)s; }
+    """ % t
+
+
+def history_qss(t):
+    return """
+        QDialog { background: %(window_bg)s; }
+        QListWidget {
+            border: 1px solid %(border)s; border-radius: 8px; background: %(field_bg)s;
+            color: %(text)s; font-size: 13px; padding: 4px;
+        }
+        QListWidget::item { padding: 6px; border-radius: 4px; }
+        QListWidget::item:selected { background: %(selected)s; color: %(text)s; }
+        QLabel { color: %(subtext)s; }
+        QPushButton {
+            border: 1px solid %(field_border)s; border-radius: 6px; padding: 5px 14px;
+            background: %(button_bg)s; color: %(button_text)s; font-size: 13px;
+        }
+        QPushButton:hover { background: %(hover)s; }
+    """ % t
+
+
+def popup_qss(t):
+    return (
+        "#modelPopup { background:%(menu_bg)s; border:1px solid %(border)s; }"
+        "#modelRow { border:none; background:transparent; text-align:left;"
+        " padding:0 10px; font-size:12px; color:%(text)s; }"
+        "#modelRow:hover { background:%(selected)s; }"
+        "#modelRow:disabled { color:%(subtext)s; }"
+        "#defaultBtn { border:none; border-left:1px solid %(border)s;"
+        " background:%(detail_bg)s; color:%(accent)s; font-size:12px; padding:0 8px; }"
+        "#defaultBtn:hover { background:%(selected)s; }"
+        "#defaultBtn:disabled { color:%(subtext)s; background:%(detail_bg)s; }"
+        "#settingsBtn { border:none; border-top:1px solid %(border)s;"
+        " background:transparent; text-align:left; padding:0 10px;"
+        " font-size:12px; color:%(text)s; }"
+    ) % t
+
 
 TRANSLATE_DIRECTIONS = ("zh2en", "en2zh")
 DOMAINS = {"general": "通用", "dev": "编程", "academic": "学术"}
@@ -1036,27 +1264,13 @@ class TestWorker(QThread):
 # ---------------------------------------------------------------- 设置窗口
 
 class SettingsDialog(QDialog):
-    def __init__(self, cfg, parent=None):
+    def __init__(self, cfg, parent=None, dark=None):
         super().__init__(parent)
         self.cfg = json.loads(json.dumps(cfg))
+        self._dark = resolve_dark(self.cfg) if dark is None else bool(dark)
         self.setWindowTitle("QuickTranslate 设置")
         self.setMinimumWidth(480)
-        self.setStyleSheet("""
-            QDialog { background: #FCFCFD; }
-            QLabel { color: #333; font-size: 13px; }
-            QLineEdit, QComboBox {
-                border: 1px solid #D9DEE7; border-radius: 6px; padding: 5px 8px;
-                background: #fff; font-size: 13px; min-height: 20px;
-            }
-            QLineEdit:focus, QComboBox:focus { border-color: #2F6BFF; }
-            QPushButton {
-                border: 1px solid #D9DEE7; border-radius: 6px; padding: 5px 14px;
-                background: #fff; font-size: 13px;
-            }
-            QPushButton:hover { background: #F2F5FA; }
-            QPushButton#primary { background: #2F6BFF; color: #fff; border-color: #2F6BFF; }
-            QPushButton#primary:hover { background: #2557D6; }
-        """)
+        self.setStyleSheet(settings_qss(theme_colors(self._dark)))
 
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight)
@@ -1068,6 +1282,12 @@ class SettingsDialog(QDialog):
             self.provider.addItem(PROVIDER_PRESETS[key]["label"], key)
         idx = self.provider.findData(self.cfg.get("provider", "dashscope"))
         self.provider.setCurrentIndex(max(0, idx))
+
+        self.appearance = QComboBox()
+        for key, label in APPEARANCE_OPTIONS:
+            self.appearance.addItem(label, key)
+        idx = self.appearance.findData(self.cfg.get("appearance") or "system")
+        self.appearance.setCurrentIndex(max(0, idx))
 
         self.key = QLineEdit(self.cfg.get("api_key", ""))
         self.key.setEchoMode(QLineEdit.Password)
@@ -1091,6 +1311,7 @@ class SettingsDialog(QDialog):
         row.addWidget(self.test_btn)
         row.addWidget(self.status, 1)
 
+        form.addRow("外观", self.appearance)
         form.addRow("服务商", self.provider)
         form.addRow("API Key", self.key)
         form.addRow("Base URL", self.base)
@@ -1211,6 +1432,7 @@ class SettingsDialog(QDialog):
 
     def build_config(self):
         cfg = dict(self.cfg)
+        cfg["appearance"] = self.appearance.currentData() or "system"
         key = self.provider.currentData()
         preset = PROVIDER_PRESETS.get(key) or {}
         cfg["provider"] = key
@@ -1301,12 +1523,14 @@ class SettingsDialog(QDialog):
 
     def _set_status(self, text, ok):
         self.status.setText(text)
+        t = theme_colors(self._dark)
         if ok is True:
-            self.status.setStyleSheet("color:#1E8E3E;font-size:12px;")
+            color = t["success"]
         elif ok is False:
-            self.status.setStyleSheet("color:#C0392B;font-size:12px;")
+            color = t["danger"]
         else:
-            self.status.setStyleSheet("color:#8A8F99;font-size:12px;")
+            color = t["subtext"]
+        self.status.setStyleSheet("color:%s;font-size:12px;" % color)
 
     def _save(self):
         if not self.key.text().strip():
@@ -1336,24 +1560,12 @@ class SettingsDialog(QDialog):
 # ---------------------------------------------------------------- 历史窗口
 
 class HistoryDialog(QDialog):
-    def __init__(self, parent, history):
+    def __init__(self, parent, history, dark=False):
         super().__init__(parent)
+        self._dark = bool(dark)
         self.setWindowTitle("翻译历史")
         self.resize(620, 420)
-        self.setStyleSheet("""
-            QDialog { background: #FCFCFD; }
-            QListWidget {
-                border: 1px solid #E3E5EA; border-radius: 8px; background: #fff;
-                font-size: 13px; padding: 4px;
-            }
-            QListWidget::item { padding: 6px; border-radius: 4px; }
-            QListWidget::item:selected { background: #E9F0FF; color: #1F2329; }
-            QPushButton {
-                border: 1px solid #D9DEE7; border-radius: 6px; padding: 5px 14px;
-                background: #fff; font-size: 13px;
-            }
-            QPushButton:hover { background: #F2F5FA; }
-        """)
+        self.setStyleSheet(history_qss(theme_colors(self._dark)))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 12)
 
@@ -1369,7 +1581,8 @@ class HistoryDialog(QDialog):
         layout.addWidget(self.list, 1)
 
         self.hint = QLabel("双击一条复制首选译文")
-        self.hint.setStyleSheet("color:#8A8F99;font-size:11px;")
+        self.hint.setStyleSheet(
+            "color:%s;font-size:11px;" % theme_colors(self._dark)["subtext"])
         clear_btn = QPushButton("清空历史")
         clear_btn.clicked.connect(self._clear)
         copy_btn = QPushButton("复制所选")
@@ -1435,21 +1648,7 @@ class ModelPopup(QWidget):
         self.setObjectName("modelPopup")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setStyleSheet(
-            "#modelPopup { background:#FFFFFF; border:1px solid #E1E4EA; }"
-            "#modelRow { border:none; background:transparent; text-align:left;"
-            " padding:0 10px; font-size:12px; color:#1F2329; }"
-            "#modelRow:hover { background:#E9F0FF; }"
-            "#modelRow:disabled { color:#9AA0A8; }"
-            "#defaultBtn { border:none; border-left:1px solid #EEF0F4;"
-            " background:#F7F9FC; color:#2F6BFF; font-size:12px; padding:0 8px; }"
-            "#defaultBtn:hover { background:#E9F0FF; }"
-            "#defaultBtn:disabled { color:#9AA0A8; background:#FAFBFC; }"
-            "#settingsBtn { border:none; border-top:1px solid #EEF0F4;"
-            " background:transparent; text-align:left; padding:0 10px;"
-            " font-size:12px; color:#1F2329; }"
-            "#settingsBtn:hover { background:#E9F0FF; }"
-        )
+        self.setStyleSheet(popup_qss(theme_colors(getattr(owner, "_dark", False))))
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 4, 4, 4)
@@ -1585,6 +1784,8 @@ class MainWindow(QWidget):
         self._selection_hotkey_ok = False
         self._history = load_history()
         self._cache = load_detail_cache()
+        self._dark = resolve_dark(self.cfg)
+        self._detail_data = None
 
         self.setWindowTitle(APP_NAME)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -1600,45 +1801,6 @@ class MainWindow(QWidget):
     # ---------- UI
 
     def _build_ui(self):
-        self.setStyleSheet("""
-            #panel { background: #FCFCFD; border: 1px solid #E1E4EA; border-radius: 14px; }
-            QLineEdit {
-                border: none; background: transparent; color: #1F2329;
-                font-size: 16px; selection-background-color: #CFE0FF;
-            }
-            #hint { color: #8A8F99; font-size: 11px; }
-            #modelBtn {
-                border: none; background: transparent; color: #6B7280;
-                font-size: 11px; padding: 0 4px; border-radius: 6px;
-            }
-            #modelBtn:hover { background: #F0F3F8; color: #1F2329; }
-            #modelBtn::menu-indicator { image: none; width: 0; }
-            #historyTitle { color: #8A8F99; font-size: 11px; }
-            #clearBtn {
-                border: none; background: transparent; color: #8A8F99;
-                font-size: 11px; padding: 0 6px; border-radius: 5px;
-            }
-            #clearBtn:hover { background: #FDECEC; color: #C0392B; }
-            #detailBtn {
-                border: none; background: #F0F3F8; color: #4B5563;
-                border-radius: 6px; padding: 0 10px; font-size: 11px;
-            }
-            #detailBtn:hover { background: #E5EAF3; }
-            #detailBtn:disabled { color: #B9BEC7; }
-            QListWidget {
-                background: transparent; border: none; outline: none;
-                font-size: 15px; color: #1F2329;
-            }
-            QListWidget::item { padding: 0 8px; border-radius: 6px; }
-            QListWidget::item:selected { background: #E9F0FF; color: #1F2329; }
-            QListWidget::item:hover { background: #F2F4F8; }
-            QTextBrowser {
-                border: none; background: #F6F7F9; border-radius: 8px;
-                padding: 6px; color: #1F2329;
-            }
-            QScrollBar:vertical { width: 6px; background: transparent; }
-            QScrollBar::handle:vertical { background: #C9CED8; border-radius: 3px; min-height: 20px; }
-        """)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 14, 14, 14)
@@ -1740,6 +1902,42 @@ class MainWindow(QWidget):
         footer.addWidget(self.hint, 1)
         footer.addWidget(self.detail_btn, 0)
         inner.addLayout(footer)
+        self.apply_theme()
+
+    def apply_theme(self):
+        """按 config.appearance 重新套色；跟随系统时由 WM_SETTINGCHANGE 触发。"""
+        self._dark = resolve_dark(self.cfg)
+        t = theme_colors(self._dark)
+        self.setStyleSheet(main_qss(t))
+        self.detail.setStyleSheet(detail_qss(t))
+        if self._detail_data:
+            self.detail.setHtml(build_detail_html(
+                self._detail_data, self.result_query or "", self._dark))
+        app = QApplication.instance()
+        if app is not None:
+            app.setPalette(app_palette(t))
+        try:
+            self.panel.graphicsEffect().setColor(QColor(0, 0, 0, t["shadow"]))
+        except Exception:
+            pass
+        icon = self._make_icon(self._dark)
+        self.setWindowIcon(icon)
+        if hasattr(self, "tray"):
+            self.tray.setIcon(icon)
+        if getattr(self, "_model_popup", None) is not None:
+            self._model_popup.setStyleSheet(popup_qss(t))
+        self._update_hint()
+
+    def nativeEvent(self, eventType, message):
+        # 跟随系统：Windows 主题切换会广播 WM_SETTINGCHANGE
+        try:
+            if (self.cfg.get("appearance") or "system") == "system":
+                msg = wt.MSG.from_address(int(message))
+                if msg.message == 0x001A:
+                    QTimer.singleShot(250, self.apply_theme)
+        except Exception:
+            pass
+        return super().nativeEvent(eventType, message)
 
     def _model_options(self):
         provider = (self.cfg.get("provider") or "dashscope").lower()
@@ -1824,18 +2022,20 @@ class MainWindow(QWidget):
         self.activateWindow()
         self.input.setFocus()
 
-    def _make_icon(self):
+    def _make_icon(self, dark=None):
+        if dark is None:
+            dark = getattr(self, "_dark", False)
         icon_path = BASE_DIR / "assets" / "icon.ico"
-        if icon_path.exists():
+        if icon_path.exists() and not dark:
             return QIcon(str(icon_path))
         pm = QPixmap(64, 64)
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setBrush(QColor("#2F6BFF"))
+        p.setBrush(QColor("#30353E" if dark else "#2F6BFF"))
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(2, 2, 60, 60, 14, 14)
-        p.setPen(QColor("#FFFFFF"))
+        p.setPen(QColor("#E8EAED" if dark else "#FFFFFF"))
         p.setFont(QFont("Microsoft YaHei UI", 26, QFont.Bold))
         p.drawText(pm.rect(), Qt.AlignCenter, "译")
         p.end()
@@ -2322,7 +2522,9 @@ class MainWindow(QWidget):
             speak_word(urllib.parse.unquote(raw[4:]))
 
     def _render_detail(self, data):
-        self.detail.setHtml(build_detail_html(data, self.result_query or ""))
+        self._detail_data = data
+        self.detail.setHtml(build_detail_html(
+            data, self.result_query or "", self._dark))
         self.detail.show()
         self.detail_btn.setEnabled(True)
         self.detail_btn.setText("收起")
@@ -2415,7 +2617,8 @@ class MainWindow(QWidget):
 
     def _toast(self, msg, color):
         self.hint.setText(msg)
-        self.hint.setStyleSheet("color:%s;font-size:11px;" % color)
+        self.hint.setStyleSheet(
+            "color:%s;font-size:11px;" % toast_color(self._dark, color))
         QTimer.singleShot(2200, self._restore_hint)
 
     def _restore_hint(self):
@@ -2534,7 +2737,7 @@ class MainWindow(QWidget):
             self.hide()
         self._modal_open = True
         try:
-            dialog = SettingsDialog(self.cfg, None)
+            dialog = SettingsDialog(self.cfg, None, self._dark)
             self._present_dialog(dialog)
             if dialog.exec_() == QDialog.Accepted:
                 cfg = dialog.build_config()
@@ -2559,7 +2762,7 @@ class MainWindow(QWidget):
             self.hide()
         self._modal_open = True
         try:
-            dialog = HistoryDialog(None, self._history)
+            dialog = HistoryDialog(None, self._history, self._dark)
             self._present_dialog(dialog)
             dialog.exec_()
             self._history = load_history()
@@ -2578,6 +2781,7 @@ class MainWindow(QWidget):
         if self._model_popup is not None:
             self._model_popup.hide()
         self._update_model_button()
+        self.apply_theme()
 
     def on_quit(self):
         # aboutToQuit 与托盘菜单都会触发，标志位保证只执行一次
@@ -2650,7 +2854,9 @@ def speak_word(text):
 
 # ---------------------------------------------------------------- 详情 HTML
 
-def build_detail_html(d, word=""):
+def build_detail_html(d, word="", dark=False):
+    t = theme_colors(dark)
+
     def esc(s):
         return html.escape(str(s))
 
@@ -2659,34 +2865,34 @@ def build_detail_html(d, word=""):
         say = ""
         if word:
             say = (' <a href="say:%s" title="朗读" '
-                   'style="text-decoration:none;color:#1F6FEB;font-size:12px">🔊 朗读</a>'
-                   % urllib.parse.quote(str(word), safe=""))
-        rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">音标&nbsp;&nbsp;</span>/%s/%s</p>'
-                    % (esc(str(d["ipa"]).strip("/")), say))
+                   'style="text-decoration:none;color:%s;font-size:12px">🔊 朗读</a>'
+                   % (urllib.parse.quote(str(word), safe=""), t["link"]))
+        rows.append('<p style="margin:2px 0"><span style="color:%s">音标&nbsp;&nbsp;</span>/%s/%s</p>'
+                    % (t["subtext"], esc(str(d["ipa"]).strip("/")), say))
     if d.get("pos"):
-        rows.append('<p style="margin:2px 0"><span style="color:#8A8F99">词性&nbsp;&nbsp;</span>%s</p>' % esc("，".join(d["pos"])))
+        rows.append('<p style="margin:2px 0"><span style="color:%s">词性&nbsp;&nbsp;</span>%s</p>'
+                    % (t["subtext"], esc("，".join(d["pos"]))))
     if d.get("senses"):
-        rows.append('<p style="margin:8px 0 2px 0;color:#8A8F99">义项</p>')
-        rows.append("<ul style='margin:2px 0 2px 18px'>" + "".join("<li>%s</li>" % esc(x) for x in d["senses"]) + "</ul>")
+        rows.append('<p style="margin:8px 0 2px 0;color:%s">义项</p>' % t["subtext"])
+        rows.append("<ul style='margin:2px 0 2px 18px'>" + "".join(
+            "<li>%s</li>" % esc(x) for x in d["senses"]) + "</ul>")
     if d.get("collocations"):
-        rows.append('<p style="margin:8px 0 2px 0;color:#8A8F99">搭配</p>')
+        rows.append('<p style="margin:8px 0 2px 0;color:%s">搭配</p>' % t["subtext"])
         rows.append("<p style='margin:2px 0'>%s</p>" % esc("；".join(d["collocations"])))
     if d.get("examples"):
-        rows.append('<p style="margin:8px 0 2px 0;color:#8A8F99">例句</p>')
+        rows.append('<p style="margin:8px 0 2px 0;color:%s">例句</p>' % t["subtext"])
         for ex in d["examples"]:
             rows.append(
-                '<p style="margin:3px 0">%s<br><span style="color:#7A808A">%s</span></p>'
-                % (esc(ex.get("en", "")), esc(ex.get("zh", "")))
+                '<p style="margin:3px 0">%s<br><span style="color:%s">%s</span></p>'
+                % (esc(ex.get("en", "")), t["subtext"], esc(ex.get("zh", "")))
             )
     if not rows:
         rows.append("<p>暂无详情</p>")
     return (
         "<div style='font-family:Microsoft YaHei UI,Segoe UI;font-size:13px;"
-        "line-height:1.55;color:#1F2329'>%s</div>" % "".join(rows)
+        "line-height:1.55;color:%s'>%s</div>" % (t["text"], "".join(rows))
     )
 
-
-# ---------------------------------------------------------------- CLI
 
 def _ensure_console():
     """打包成无控制台 exe 后，从终端跑 CLI 时把 stdout/stderr 接回父控制台。

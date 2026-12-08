@@ -251,3 +251,34 @@ def test_window_apply_config_registers_selection_hotkey(win, monkeypatch):
     win.apply_config(cfg)
     assert ("Ctrl+Alt+Q", qt.HOTKEY_ID) in calls
     assert ("Ctrl+Alt+E", qt.SELECTION_HOTKEY_ID) in calls
+
+
+def test_settings_appearance_default_and_switch(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({"appearance": "dark"}))
+    assert dlg._dark is True
+    assert dlg.appearance.currentData() == "dark"
+    assert dlg.build_config()["appearance"] == "dark"
+    dlg.appearance.setCurrentIndex(dlg.appearance.findData("light"))
+    assert dlg.build_config()["appearance"] == "light"
+    dlg.deleteLater()
+
+
+def test_main_appearance_switch_without_restart(qapp, monkeypatch):
+    monkeypatch.setattr(qt, "register_hotkey", lambda combo: True)
+    monkeypatch.setattr(qt, "unregister_hotkey", lambda: None)
+    cfg = qt._merge_config({
+        "appearance": "dark",
+        "api_key": "sk-test",
+        "base_url": "https://example.com/v1",
+        "model": "qwen-test",
+    })
+    w = qt.MainWindow(cfg)
+    try:
+        assert w._dark is True
+        assert "#1E2126" in w.styleSheet()
+        w.apply_config(dict(cfg, appearance="light"))
+        assert w._dark is False
+        assert "#FCFCFD" in w.styleSheet()
+    finally:
+        w.hide()
+        w.deleteLater()

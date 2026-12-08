@@ -92,6 +92,14 @@ pythonw qt.py
 
 这些模型会出现在输入框右侧的模型菜单里。
 
+## 测试
+
+```bat
+python tests/selftest.py
+```
+
+离线自测，不联网、不碰 `%APPDATA%`：覆盖开机自启路径（源码态 / 打包态）、历史压缩、自定义模型列表、剪贴板写入。全部通过时末尾打印 `SELFTEST_OK 10`。
+
 ## 打包 exe（可选）
 
 源码形态不依赖打包。若要单文件 exe：
@@ -124,6 +132,8 @@ quick-translate/
 ├─ requirements.txt
 ├─ README.md
 ├─ LICENSE
+├─ tests/
+│  └─ selftest.py   # 离线自测
 └─ assets/
    ├─ icon.ico
    └─ icon.png

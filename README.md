@@ -1,5 +1,7 @@
 # 快译 QuickTranslate
 
+**简体中文** | [English](README_EN.md)
+
 > 想到一个中文词、不确定英文对应哪个词时，按 `Alt+Q` 即查即走：三个候选，附音标与例句，数字键直接复制。
 
 [![Release](https://img.shields.io/github/v/release/forwardzz/quick-translate)](https://github.com/forwardzz/quick-translate/releases/latest)

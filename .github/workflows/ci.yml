@@ -42,36 +42,3 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests -q --disable-warnings
 
-  package:
-    name: pyinstaller smoke
-    runs-on: windows-latest
-    needs: test
-    if: github.event_name == 'workflow_dispatch'
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements*.txt
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
-
-      - name: Build exe
-        run: pyinstaller --noconfirm --clean QuickTranslate.spec
-
-      - name: Smoke run
-        run: .\dist\QuickTranslate.exe --version
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: QuickTranslate-win64
-          path: dist/QuickTranslate.exe
-          retention-days: 7

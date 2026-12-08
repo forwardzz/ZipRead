@@ -152,14 +152,14 @@ Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules 
 ```
 quick-translate/
 ├─ qt.py                 # app (GUI + translation + details + CLI)
-├─ start.vbs             # launch without a console
-├─ start_debug.bat       # launch with a console for tracebacks
-├─ requirements.txt
 ├─ QuickTranslate.spec   # PyInstaller recipe
-├─ tests/                # pytest suite + offline selftest.py
+├─ start.vbs / start_debug.bat
+├─ packaging/            # winget / Scoop manifests and release notes
 ├─ tools/                # demo GIF and social preview generators
 ├─ .github/workflows/    # CI and release
-└─ assets/               # icon, demo.gif, social-preview.png
+├─ tests/                # core/task/GUI tests plus offline self-test
+├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md
+└─ assets/               # icons, demo.gif, social-preview.png
 ```
 
 ## License

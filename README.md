@@ -157,9 +157,8 @@ quick-translate/
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop 清单与发布说明
 ├─ tools/                # 演示 GIF、社交预览图生成脚本
-├─ docs/                 # 开发计划、发布检查表、GitHub 元数据
 ├─ tests/                # 核心/任务/GUI 测试与离线自测
-├─ README.md / README_EN.md / CHANGELOG.md
+├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md
 └─ assets/               # 图标、demo.gif、social-preview.png
 ```
 

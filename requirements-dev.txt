@@ -1,0 +1,4 @@
+# 开发/测试/打包依赖（运行程序本身只需要 requirements.txt）
+-r requirements.txt
+pytest>=8
+pyinstaller>=6

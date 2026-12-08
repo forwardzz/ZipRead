@@ -105,11 +105,11 @@ python tests/selftest.py
 源码形态不依赖打包。若要单文件 exe：
 
 ```bat
-pip install PyQt5 pyinstaller
-pyinstaller -F -w --add-data "assets;assets" -i assets\icon.ico -n QuickTranslate qt.py
+pip install -r requirements-dev.txt
+pyinstaller --noconfirm --clean QuickTranslate.spec
 ```
 
-`-w` 去掉控制台；生成的 `dist\QuickTranslate.exe` 可直接双击。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
+打包参数集中在 `QuickTranslate.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，产物约 22 MB。生成的 `dist\QuickTranslate.exe` 可直接双击；从终端带参数运行（`QuickTranslate.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
 
 > **conda 用户注意**：anaconda 自带的 PyQt5 用的是改名后的 `Qt5Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt5 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
 

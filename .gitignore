@@ -6,7 +6,6 @@ _agent_tmp/
 venv/
 dist/
 build/
-*.spec
 .run/
 .DS_Store
 Thumbs.db

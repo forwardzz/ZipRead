@@ -2346,7 +2346,37 @@ def build_detail_html(d):
 
 # ---------------------------------------------------------------- CLI
 
+def _ensure_console():
+    """打包成无控制台 exe 后，从终端跑 CLI 时把 stdout/stderr 接回父控制台。
+
+    PyInstaller 的 windowed 模式不继承控制台，print 会写向 None；这里
+    AttachConsole 到父进程，接不上就退回 devnull，保证 CLI 不崩。
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    attached = False
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.AttachConsole.argtypes = [wt.DWORD]
+        kernel32.AttachConsole.restype = ctypes.c_int
+        attached = bool(kernel32.AttachConsole(0xFFFFFFFF))
+        if attached:
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8",
+                              buffering=1, errors="replace")
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8",
+                              buffering=1, errors="replace")
+    except Exception:
+        pass
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except Exception:
+                pass
+
+
 def cli_main(argv):
+    _ensure_console()
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")

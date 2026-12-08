@@ -54,6 +54,18 @@ jobs:
             [Text.UTF8Encoding]::new($false))
           Get-Content dist/SHA256SUMS.txt
 
+      - name: Generate package manifests
+        shell: pwsh
+        run: |
+          $ver = "$env:GITHUB_REF_NAME" -replace '^v', ''
+          python packaging/make_manifests.py --version $ver --sha256sums dist/SHA256SUMS.txt --out packaging/out
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest packaging/out/winget
+          } else {
+            Write-Host "winget not available on runner; manifest validation skipped locally"
+          }
+          Compress-Archive -Path packaging/out/* -DestinationPath dist/quick-translate-manifests.zip
+
       - name: Smoke test
         run: .\dist\QuickTranslate-*-win64.exe --version
 
@@ -63,6 +75,7 @@ jobs:
           files: |
             dist/QuickTranslate-*-win64.exe
             dist/SHA256SUMS.txt
+            dist/quick-translate-manifests.zip
           fail_on_unmatched_files: true
           generate_release_notes: true
 

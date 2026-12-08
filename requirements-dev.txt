@@ -3,3 +3,4 @@
 pytest>=8
 pyinstaller>=6
 pillow>=10          # tools/make_demo.py 生成 README 演示 GIF
+pyyaml>=6           # packaging/make_manifests.py 生成 winget 清单 + 清单测试

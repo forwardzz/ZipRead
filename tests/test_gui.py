@@ -141,3 +141,58 @@ def test_window_model_button_reflects_config(win):
     win.cfg["model"] = "deepseek-v4.1-flash"
     win._update_model_button()
     assert "deepseek-v4.1-flash" in win.model_btn.text()
+
+
+# ---------------------------------------------------------------- F7 领域前缀
+
+def _install_fake_worker(monkeypatch):
+    from PyQt5.QtCore import QObject, pyqtSignal
+
+    calls = []
+
+    class FakeTranslateWorker(QObject):
+        done = pyqtSignal(list)
+        fail = pyqtSignal(str)
+        finished = pyqtSignal()
+
+        def __init__(self, cfg, text, force=False, domain="general"):
+            super().__init__()
+            calls.append({"text": text, "domain": domain, "force": force})
+
+        def start(self):
+            pass
+
+        def wait(self, *args):
+            return True
+
+    monkeypatch.setattr(qt, "TranslateWorker", FakeTranslateWorker)
+    return calls
+
+
+def test_window_domain_prefix_dev(win, monkeypatch):
+    calls = _install_fake_worker(monkeypatch)
+    win.translate("/dev 兜底")
+    assert calls == [{"text": "兜底", "domain": "dev", "force": False}]
+    assert win.result_query == "兜底"
+    assert "编程" in win.hint.text()
+
+
+def test_window_domain_prefix_academic_force(win, monkeypatch):
+    calls = _install_fake_worker(monkeypatch)
+    win.translate("/ac 刚度", force=True)
+    assert calls == [{"text": "刚度", "domain": "academic", "force": True}]
+    assert "学术" in win.hint.text()
+
+
+def test_window_prefix_without_text_does_not_request(win, monkeypatch):
+    calls = _install_fake_worker(monkeypatch)
+    win.translate("/ac   ")
+    assert calls == []
+    assert win.mode == "empty"
+    assert "领域前缀后没有内容" in win.list.item(0).text()
+
+
+def test_window_plain_slash_path_stays_general(win, monkeypatch):
+    calls = _install_fake_worker(monkeypatch)
+    win.translate("/etc/hosts")
+    assert calls == [{"text": "/etc/hosts", "domain": "general", "force": False}]

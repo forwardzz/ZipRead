@@ -316,3 +316,26 @@ def test_ensure_console_noop_in_source_mode():
     qt._ensure_console()
     assert sys.stdout is before_out
     assert sys.stderr is before_err
+
+
+# ---------------------------------------------------------------- F7 领域前缀
+
+@pytest.mark.parametrize("raw, domain, body, hit", [
+    ("/dev 兜底", "dev", "兜底", True),
+    ("/ac 刚度", "academic", "刚度", True),
+    ("/DEV  fallback", "dev", "fallback", True),
+    ("/dev\t刚度", "dev", "刚度", True),
+    ("/dev", "general", "/dev", False),
+    ("/devx foo", "general", "/devx foo", False),
+    ("/etc/hosts", "general", "/etc/hosts", False),
+    ("刚度", "general", "刚度", False),
+    ("", "general", "", False),
+])
+def test_parse_domain_prefix(raw, domain, body, hit):
+    got_domain, got_body, got_hit = qt.parse_domain_prefix(raw)
+    assert (got_domain, got_body, got_hit) == (domain, body, hit)
+
+
+def test_domain_prefix_only_leaves_empty_body():
+    domain, body, hit = qt.parse_domain_prefix("/ac   ")
+    assert domain == "academic" and body == "" and hit is True

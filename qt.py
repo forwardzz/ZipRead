@@ -132,6 +132,22 @@ DEFAULT_CONFIG = {
 TRANSLATE_DIRECTIONS = ("zh2en", "en2zh")
 DOMAINS = {"general": "通用", "dev": "编程", "academic": "学术"}
 
+# 输入框领域前缀：只认「斜杠 + dev/ac + 空格」，避免 /etc、/tmp 被误判。
+_DOMAIN_PREFIX_RE = re.compile(r"^/(dev|ac)[ \t]+(.*)$", re.IGNORECASE | re.DOTALL)
+
+
+def parse_domain_prefix(text):
+    """解析 /dev、/ac 前缀，返回 (领域, 去掉前缀的正文, 是否命中)。
+
+    前缀后必须有空格；不命中时领域为 general，正文原样返回。
+    """
+    raw = text or ""
+    m = _DOMAIN_PREFIX_RE.match(raw)
+    if not m:
+        return "general", raw, False
+    return ("academic" if m.group(1).lower() == "ac" else "dev",
+            m.group(2).strip(), True)
+
 _DOMAIN_HINTS = {
     "general": "",
     "dev": "按软件开发语境理解，优先给编程与计算机领域里最常用的译法。",
@@ -1475,6 +1491,7 @@ class MainWindow(QWidget):
         self._modal_open = False
         self._history_nav = False
         self._filling = False
+        self._active_domain = "general"
         self._shown_at = 0.0
         self._drag_pos = None
         self._active_hotkey = self.cfg.get("hotkey", "Alt+Q")
@@ -1914,6 +1931,7 @@ class MainWindow(QWidget):
     # ---------- 输入与列表
 
     def on_text_changed(self, text):
+        self._active_domain = parse_domain_prefix(text)[0]
         if self._filling:
             return
         if not text and self.mode in ("result", "error", "loading", "empty"):
@@ -1926,10 +1944,11 @@ class MainWindow(QWidget):
             self.detail_btn.hide()
             self._update_hint()
         if self.mode == "history":
-            self.refresh_history(text)
+            self.refresh_history(parse_domain_prefix(text)[1])
 
     def on_text_edited(self, text):
         self._history_nav = False
+        self._active_domain = parse_domain_prefix(text)[0]
         if self.mode != "history" and text == (self.result_query or ""):
             return
         if self.mode != "history":
@@ -1940,7 +1959,7 @@ class MainWindow(QWidget):
             self.result_query = None
             self._hide_detail()
             self.detail_btn.hide()
-            self.refresh_history(text)
+            self.refresh_history(parse_domain_prefix(text)[1])
             self._update_hint()
 
     def _set_history_header(self, on):
@@ -2005,8 +2024,22 @@ class MainWindow(QWidget):
     # ---------- 翻译
 
     def translate(self, text, force=False):
-        text = (text or "").strip()
+        domain, text, has_prefix = parse_domain_prefix(text or "")
+        text = text.strip()
+        self._active_domain = domain
         if not text:
+            if has_prefix:
+                self._req += 1
+                self._detail_req += 1
+                self.mode = "empty"
+                self.result_query = ""
+                self.candidates = []
+                self._history_nav = False
+                self._set_history_header(False)
+                self._hide_detail()
+                self.detail_btn.hide()
+                self._show_placeholder("领域前缀后没有内容", "#8A8F99")
+                self._update_hint()
             return
         if not is_translatable(text):
             # 纯数字/符号不发请求，只给空提示
@@ -2035,7 +2068,8 @@ class MainWindow(QWidget):
         self._show_placeholder("翻译中…", "#8A8F99")
         self._update_hint()
 
-        worker = TranslateWorker(copy.deepcopy(self.cfg), text, force=force)
+        worker = TranslateWorker(copy.deepcopy(self.cfg), text, force=force,
+                                 domain=domain)
         self._workers.append(worker)
         worker.done.connect(lambda cands, rid=rid: self._on_translate_done(rid, cands))
         worker.fail.connect(lambda err, rid=rid: self._on_translate_fail(rid, err))
@@ -2157,7 +2191,9 @@ class MainWindow(QWidget):
     def on_enter(self):
         if getattr(self.input, "composing", False):
             return
-        text = self.input.text().strip()
+        raw = self.input.text()
+        text = raw.strip()
+        _domain, query, _has_prefix = parse_domain_prefix(raw)
         mods = QApplication.keyboardModifiers()
 
         if not text:
@@ -2168,10 +2204,10 @@ class MainWindow(QWidget):
             return
 
         if mods & Qt.ControlModifier:
-            self.translate(text, force=True)
+            self.translate(raw, force=True)
             return
 
-        if self.mode == "result" and self.result_query == text and self.candidates:
+        if self.mode == "result" and self.result_query == query and self.candidates:
             if mods & Qt.AltModifier:
                 self.copy_text("\n".join(self.candidates), hide=not bool(mods & Qt.ShiftModifier))
                 return
@@ -2180,8 +2216,8 @@ class MainWindow(QWidget):
             self.copy_text(self.candidates[row], hide=not bool(mods & Qt.ShiftModifier))
             return
 
-        if self.mode == "error" and self.result_query == text:
-            self.translate(text)
+        if self.mode == "error" and self.result_query == query:
+            self.translate(raw)
             return
 
         if self.mode == "history" and self._history_nav and self.list.currentRow() >= 0:
@@ -2249,6 +2285,9 @@ class MainWindow(QWidget):
             text = "Enter 重试 · Esc 关闭"
         else:
             text = "↑↓ 选历史 · Enter 翻译 · Esc 关闭" if self.list.isVisible() else "输入中文或英文，Enter 翻译 · Esc 关闭"
+        label = DOMAINS.get(self._active_domain, "")
+        if self._active_domain != "general" and label:
+            text = "%s · %s" % (label, text)
         self.hint.setText(text)
 
     def eventFilter(self, obj, event):

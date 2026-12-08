@@ -95,10 +95,17 @@ pythonw qt.py
 ## 测试
 
 ```bat
-python tests/selftest.py
+pip install -r requirements-dev.txt
+python -m pytest tests -q
 ```
 
-离线自测，不联网、不碰 `%APPDATA%`：覆盖开机自启路径（源码态 / 打包态）、历史压缩、自定义模型列表、剪贴板写入。全部通过时末尾打印 `SELFTEST_OK 10`。
+单元/接口测试，不联网、不碰 `%APPDATA%`：覆盖双向识别、候选解析、DPAPI 配置读写与迁移、缓存读写/过期/换模型与领域不串、历史压缩、CLI，以及设置窗/主窗的 offscreen GUI 用例。断网环境下同样全绿。
+
+另有打包相关的离线自测（开机自启路径、剪贴板写入等）：
+
+```bat
+python tests/selftest.py
+```
 
 ## 打包 exe（可选）
 

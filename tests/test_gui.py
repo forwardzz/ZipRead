@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""GUI 层测试：offscreen 平台，不弹窗、不注册真实全局热键、不联网。"""
+
+import pytest
+
+qt = pytest.importorskip("qt")
+
+
+@pytest.fixture()
+def win(qapp, data_dir, monkeypatch):
+    monkeypatch.setattr(qt, "register_hotkey", lambda combo: True)
+    monkeypatch.setattr(qt, "unregister_hotkey", lambda: None)
+    w = qt.MainWindow(qt.load_config())
+    yield w
+    w.hide()
+    w.deleteLater()
+
+
+def test_settings_provider_switch_syncs_preset(qapp):
+    dlg = qt.SettingsDialog(qt._merge_config({}))
+    dlg.provider.setCurrentIndex(dlg.provider.findData("opencode"))
+    preset = qt.PROVIDER_PRESETS["opencode"]
+    assert dlg.base.text() == preset["base_url"]
+    assert dlg.model.text() == preset["model"]
+    assert dlg.session.isEnabled() is True
+
+    dlg.key.setText("sk-test")
+    dlg.session.setText("ses_abc")
+    out = dlg.build_config()
+    assert out["provider"] == "opencode"
+    assert out["api_key"] == "sk-test"
+    assert out["default_model"] == out["model"]
+    assert out["params"] == {"reasoning_effort": "none"}
+    assert out["extra_headers"]["x-opencode-session"] == "ses_abc"
+    dlg.deleteLater()
+
+
+def test_settings_switch_back_removes_session_header(qapp):
+    cfg = qt._merge_config({
+        "provider": "opencode",
+        "extra_headers": {"x-opencode-session": "ses_old", "X-Keep": "1"},
+    })
+    dlg = qt.SettingsDialog(cfg)
+    dlg.provider.setCurrentIndex(dlg.provider.findData("custom"))
+    dlg.session.setText("ses_ignored")
+    out = dlg.build_config()
+    assert out["provider"] == "custom"
+    assert "x-opencode-session" not in out["extra_headers"]
+    assert out["extra_headers"]["X-Keep"] == "1"
+    dlg.deleteLater()
+
+
+def test_settings_shows_key_error(qapp):
+    cfg = qt._merge_config({"api_key": ""})
+    cfg["_key_error"] = "API Key 需重新填写（原 Key 可能来自另一台电脑）：主服务商"
+    dlg = qt.SettingsDialog(cfg)
+    assert "重新填写" in dlg.status.text()
+    dlg.deleteLater()
+
+
+def test_window_symbols_do_not_send_request(win):
+    win.translate("12345")
+    assert win.mode == "empty"
+    assert win.candidates == []
+
+
+def test_window_apply_config_registers_new_hotkey(win, monkeypatch):
+    calls = []
+
+    def fake_register(combo):
+        calls.append(combo)
+        return True
+
+    monkeypatch.setattr(qt, "register_hotkey", fake_register)
+    cfg = dict(win.cfg)
+    cfg["hotkey"] = "Ctrl+Alt+Q"
+    win.apply_config(cfg)
+    assert calls == ["Ctrl+Alt+Q"]
+    assert win._active_hotkey == "Ctrl+Alt+Q"
+    assert win._hotkey_ok is True
+
+
+def test_window_model_button_reflects_config(win):
+    win.cfg["model"] = "deepseek-v4.1-flash"
+    win._update_model_button()
+    assert "deepseek-v4.1-flash" in win.model_btn.text()

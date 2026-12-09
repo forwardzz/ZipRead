@@ -160,7 +160,7 @@ quick-translate/
 ├─ QuickTranslate.spec   # PyInstaller 打包配置
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop 清单与发布说明
-├─ tools/                # 演示 GIF、社交预览图生成脚本
+├─ tools/                # 图标、演示 GIF、社交预览图生成脚本
 ├─ tests/                # 核心/任务/GUI 测试与离线自测
 ├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md
 └─ assets/               # 图标、demo.gif、demo-detail.gif、social-preview.png

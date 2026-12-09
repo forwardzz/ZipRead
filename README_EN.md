@@ -155,7 +155,7 @@ quick-translate/
 ├─ QuickTranslate.spec   # PyInstaller recipe
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop manifests and release notes
-├─ tools/                # demo GIF and social preview generators
+├─ tools/                # icon, demo GIF and social preview generators
 ├─ .github/workflows/    # CI and release
 ├─ tests/                # core/task/GUI tests plus offline self-test
 ├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md

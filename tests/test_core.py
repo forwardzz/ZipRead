@@ -12,6 +12,8 @@ import time
 import pytest
 
 import qt
+import theme
+import win_platform
 
 
 # ---------------------------------------------------------------- 翻译方向与领域
@@ -307,7 +309,7 @@ def test_detail_link_dispatches_say_word(monkeypatch):
         from PyQt5.QtCore import QUrl
 
     spoken = []
-    monkeypatch.setattr(qt, "speak_word", lambda text: spoken.append(text) or True)
+    monkeypatch.setattr(win_platform, "speak_word", lambda text: spoken.append(text) or True)
     qt.MainWindow.on_detail_link(None, QUrl("say:take%20off"))
     assert spoken == ["take off"]
 
@@ -322,7 +324,7 @@ def test_speak_word_rejects_empty_text():
 def test_resolve_dark_modes(monkeypatch):
     assert qt.resolve_dark({"appearance": "dark"}) is True
     assert qt.resolve_dark({"appearance": "light"}) is False
-    monkeypatch.setattr(qt, "detect_system_dark", lambda: True)
+    monkeypatch.setattr(theme, "detect_system_dark", lambda: True)
     assert qt.resolve_dark({"appearance": "system"}) is True
     assert qt.resolve_dark({}) is True
 
@@ -425,7 +427,7 @@ def test_capture_selection_detects_clipboard_change(qapp, monkeypatch):
 
     cb = QApplication.clipboard()
     cb.setText("old")
-    monkeypatch.setattr(qt, "send_copy_shortcut", lambda: cb.setText("selected"))
+    monkeypatch.setattr(win_platform, "send_copy_shortcut", lambda: cb.setText("selected"))
     text, snap = qt.capture_selection(timeout=0.1)
     assert text == "selected"
     qt.restore_clipboard(snap)
@@ -436,7 +438,7 @@ def test_capture_selection_no_change_returns_empty(qapp, monkeypatch):
     from qt import QApplication
 
     QApplication.clipboard().setText("same")
-    monkeypatch.setattr(qt, "send_copy_shortcut", lambda: None)
+    monkeypatch.setattr(win_platform, "send_copy_shortcut", lambda: None)
     text, snap = qt.capture_selection(timeout=0.05)
     assert text == ""
     assert snap

@@ -23,20 +23,28 @@ import pytest  # noqa: E402
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """每个用例独立的配置/历史/缓存目录。"""
+    import config_store
     import qt
 
-    monkeypatch.setattr(qt, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(qt, "CONFIG_PATH", tmp_path / "config.json")
-    monkeypatch.setattr(qt, "HISTORY_PATH", tmp_path / "history.jsonl")
-    monkeypatch.setattr(qt, "CACHE_PATH", tmp_path / "detail_cache.json")
-    monkeypatch.setattr(qt, "TRANSLATE_CACHE_PATH", tmp_path / "translate_cache.json")
-    monkeypatch.setattr(qt, "LOG_PATH", tmp_path / "app.log")
+    paths = {
+        "DATA_DIR": tmp_path,
+        "CONFIG_PATH": tmp_path / "config.json",
+        "HISTORY_PATH": tmp_path / "history.jsonl",
+        "CACHE_PATH": tmp_path / "detail_cache.json",
+        "TRANSLATE_CACHE_PATH": tmp_path / "translate_cache.json",
+        "LOG_PATH": tmp_path / "app.log",
+    }
+    for name, value in paths.items():
+        # 逻辑在 config_store；qt 上是 facade 的同名 alias，测试断言仍从 qt 读
+        monkeypatch.setattr(config_store, name, value)
+        monkeypatch.setattr(qt, name, value)
     return tmp_path
 
 
 @pytest.fixture()
 def fake_chat(monkeypatch):
     """替换网络请求，返回固定候选文本并记录调用。"""
+    import llm
     import qt
 
     calls = []
@@ -45,6 +53,7 @@ def fake_chat(monkeypatch):
         calls.append({"cfg": dict(cfg), "messages": [dict(m) for m in messages]})
         return "\n".join(["debounce", "jitter", "anti-bounce"])
 
+    monkeypatch.setattr(llm, "chat", _chat)
     monkeypatch.setattr(qt, "chat", _chat)
     return calls
 

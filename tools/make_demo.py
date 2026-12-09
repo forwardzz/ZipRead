@@ -22,6 +22,7 @@ from PyQt5.QtCore import QBuffer  # noqa: E402
 from PyQt5.QtWidgets import QApplication  # noqa: E402
 
 import qt  # noqa: E402
+import win_platform  # noqa: E402
 
 CANVAS = (540, 230)
 BG = (21, 24, 29)
@@ -45,8 +46,8 @@ def main():
     from PIL import Image
 
     app = QApplication(sys.argv)
-    qt.register_hotkey = lambda combo, hotkey_id=qt.HOTKEY_ID: True
-    qt.unregister_hotkey = lambda hotkey_id=qt.HOTKEY_ID: None
+    win_platform.register_hotkey = lambda combo, hotkey_id=qt.HOTKEY_ID: True
+    win_platform.unregister_hotkey = lambda hotkey_id=qt.HOTKEY_ID: None
 
     win = qt.MainWindow(qt.load_config())
     win.tray.hide()

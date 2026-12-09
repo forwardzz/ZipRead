@@ -4,12 +4,15 @@
 import pytest
 
 qt = pytest.importorskip("qt")
+config_store = pytest.importorskip("config_store")
+win_platform = pytest.importorskip("win_platform")
+workers = pytest.importorskip("workers")
 
 
 @pytest.fixture()
 def win(qapp, data_dir, monkeypatch):
-    monkeypatch.setattr(qt, "register_hotkey", lambda combo: True)
-    monkeypatch.setattr(qt, "unregister_hotkey", lambda: None)
+    monkeypatch.setattr(win_platform, "register_hotkey", lambda combo: True)
+    monkeypatch.setattr(win_platform, "unregister_hotkey", lambda: None)
     w = qt.MainWindow(qt.load_config())
     yield w
     w.hide()
@@ -128,7 +131,7 @@ def test_window_apply_config_registers_new_hotkey(win, monkeypatch):
         calls.append(combo)
         return True
 
-    monkeypatch.setattr(qt, "register_hotkey", fake_register)
+    monkeypatch.setattr(win_platform, "register_hotkey", fake_register)
     cfg = dict(win.cfg)
     cfg["hotkey"] = "Ctrl+Alt+Q"
     win.apply_config(cfg)
@@ -169,7 +172,7 @@ def _install_fake_worker(monkeypatch):
         def wait(self, *args):
             return True
 
-    monkeypatch.setattr(qt, "TranslateWorker", FakeTranslateWorker)
+    monkeypatch.setattr(workers, "TranslateWorker", FakeTranslateWorker)
     return calls
 
 
@@ -223,7 +226,7 @@ def test_settings_rejects_duplicate_hotkeys(qapp):
 
 def test_window_selection_translate_fills_and_requests(win, monkeypatch):
     calls = _install_fake_worker(monkeypatch)
-    monkeypatch.setattr(qt, "capture_selection",
+    monkeypatch.setattr(win_platform, "capture_selection",
                         lambda: ("fallback", [("text/plain", b"old")]))
     monkeypatch.setattr(win, "_restore_selection_clipboard", lambda *args: None)
     win.selection_translate()
@@ -234,7 +237,7 @@ def test_window_selection_translate_fills_and_requests(win, monkeypatch):
 
 def test_window_selection_translate_without_text(win, monkeypatch):
     calls = _install_fake_worker(monkeypatch)
-    monkeypatch.setattr(qt, "capture_selection", lambda: ("   ", []))
+    monkeypatch.setattr(win_platform, "capture_selection", lambda: ("   ", []))
     win.selection_translate()
     assert calls == []
     assert win.input.text() == ""
@@ -248,7 +251,7 @@ def test_window_apply_config_registers_selection_hotkey(win, monkeypatch):
         calls.append((combo, hotkey_id))
         return True
 
-    monkeypatch.setattr(qt, "register_hotkey", fake_register)
+    monkeypatch.setattr(win_platform, "register_hotkey", fake_register)
     cfg = dict(win.cfg)
     cfg["hotkey"] = "Ctrl+Alt+Q"
     cfg["hotkey_selection"] = "Ctrl+Alt+E"
@@ -268,8 +271,8 @@ def test_settings_appearance_default_and_switch(qapp):
 
 
 def test_main_appearance_switch_without_restart(qapp, monkeypatch):
-    monkeypatch.setattr(qt, "register_hotkey", lambda combo: True)
-    monkeypatch.setattr(qt, "unregister_hotkey", lambda: None)
+    monkeypatch.setattr(win_platform, "register_hotkey", lambda combo: True)
+    monkeypatch.setattr(win_platform, "unregister_hotkey", lambda: None)
     cfg = qt._merge_config({
         "appearance": "dark",
         "api_key": "sk-test",
@@ -346,10 +349,10 @@ def test_migrate_models_from_legacy_config():
 
 
 def test_model_popup_lists_configured_models_and_switches(qapp, monkeypatch):
-    monkeypatch.setattr(qt, "register_hotkey", lambda combo: True)
-    monkeypatch.setattr(qt, "unregister_hotkey", lambda: None)
+    monkeypatch.setattr(win_platform, "register_hotkey", lambda combo: True)
+    monkeypatch.setattr(win_platform, "unregister_hotkey", lambda: None)
     saved = []
-    monkeypatch.setattr(qt, "save_config", lambda cfg: saved.append(dict(cfg)))
+    monkeypatch.setattr(config_store, "save_config", lambda cfg: saved.append(dict(cfg)))
     cfg = qt._merge_config({
         "provider": "dashscope",
         "api_key": "sk-test",
@@ -442,7 +445,7 @@ def test_hotkey_fallback_retries_preferred(win, monkeypatch):
         seen.append(combo)
         return combo == "Alt+Q"
 
-    monkeypatch.setattr(qt, "register_hotkey", fake_register)
+    monkeypatch.setattr(win_platform, "register_hotkey", fake_register)
     win.cfg["hotkey"] = "Alt+Q"
     win._active_hotkey = "Ctrl+Alt+Q"
     win._hotkey_ok = True

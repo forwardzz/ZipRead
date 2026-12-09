@@ -13,7 +13,7 @@
 
 底层直连 OpenAI 兼容接口（默认阿里云百炼 `qwen3.8-flash`，可切 DeepSeek 或任意自定义接口），使用你自己的 API Key。**查询文本只发送给你配置的那个接口，不经过其他服务器**；Key 与历史只存在本机。
 
-![演示：Alt+Q 输入「防抖」，按 1 把 debounce 复制到剪贴板](assets/demo.gif)
+![演示：Alt+Q 输入「节流」，按 1 把 throttling 粘贴到编辑器](assets/demo.gif)
 
 ## 下载（免安装）
 

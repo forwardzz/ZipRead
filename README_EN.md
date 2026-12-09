@@ -13,7 +13,7 @@ Writing English and stuck on a Chinese concept — 刚度 (stiffness), 防抖 (d
 
 It talks directly to any OpenAI-compatible endpoint (Alibaba DashScope `qwen3.8-flash` by default; DeepSeek or a custom endpoint also work) with your own API key. **Queries go only to the endpoint you configure**; the key and history stay on your machine.
 
-![Demo: Alt+Q, type 防抖, press 1 to copy debounce](assets/demo.gif)
+![Demo: Alt+Q, type 节流, press 1 to paste throttling into the editor](assets/demo.gif)
 
 ## Download (portable)
 

@@ -36,14 +36,11 @@ SIZES_SMALL = (16, 20, 24, 32, 40, 48)
 SIZES_LARGE = (64, 128, 256)
 
 
-def centroid(pts):
-    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
-
-
 def inset_polygon(pts, dist):
     """把凸多边形每条边朝质心平移 dist，返回相邻边求交后的新顶点。"""
-    g = centroid(pts)
     n = len(pts)
+    gx = sum(p[0] for p in pts) / n
+    gy = sum(p[1] for p in pts) / n
     lines = []
     for i in range(n):
         a, b = pts[i], pts[(i + 1) % n]
@@ -52,7 +49,7 @@ def inset_polygon(pts, dist):
         d = (dx / length, dy / length)
         nx, ny = -d[1], d[0]
         mx, my = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
-        if (g[0] - mx) * nx + (g[1] - my) * ny < 0:
+        if (gx - mx) * nx + (gy - my) * ny < 0:
             nx, ny = -nx, -ny
         lines.append(((a[0] + nx * dist, a[1] + ny * dist), d))
     out = []
@@ -68,7 +65,7 @@ def inset_polygon(pts, dist):
     return out
 
 
-def bubble(img, box, radius, color, seam, tail=None, text=None):
+def bubble(img, box, radius, color, seam, tail=None, draw_text=None):
     """画一个带白描边的气泡；尾三角由外层坐标内缩 seam 得到实色层。"""
     d = ImageDraw.Draw(img)
     d.rounded_rectangle(
@@ -81,8 +78,8 @@ def bubble(img, box, radius, color, seam, tail=None, text=None):
     d.rounded_rectangle(box, radius=radius, fill=color)
     if tail:
         d.polygon(inset_polygon(tail, seam), fill=color)
-    if text:
-        text(d)
+    if draw_text:
+        draw_text(d)
 
 
 def render(with_text=True):

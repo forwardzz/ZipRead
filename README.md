@@ -35,6 +35,9 @@ certutil -hashfile QuickTranslate-2.0.0-win64.exe SHA256
 - 输入前缀：`/dev 词` 只求英文对应词（优先软件/工程领域表达），`/ac 词` 只出自动补全候选（空格/分词/术语场景）。
 - 输入中文 → 1–5 个英文候选（默认 3），每行一个；`Enter` 复制选中项，数字键 `1/2/3` 直接复制对应行；点击某行只选中不关闭，双击才复制并关闭。
 - 详情按钮二次请求：音标、词性、中文义项、常见搭配、中英例句；音标旁可点「🔊 朗读」用系统语音读单词；结果缓存 24 小时。详情跟随当前选中的候选，切换行会自动刷新。
+
+  <img src="assets/demo-detail.gif" width="720" alt="详情面板：点击「详情」展开，音标、🔊 朗读、词性、义项、搭配与中英例句，可滚动">
+
 - 输入框右侧显示当前模型，点击弹出模型菜单：点模型行即切换（立即保存并决定下次启动），菜单右侧一列「设为默认」按钮把当前模型钉为默认基准。
 - 模型列表可自己维护：设置 → 高级设置里按 JSON 增删，内置 Ollama 本地 / OpenAI / DeepSeek 三个预设一键添加；本地端点不填 Key 也能用。
 - 可配置备用服务商：主接口超时或限流时自动切换。**默认关闭**，在设置里开启并填好第二套 Key 才会生效。
@@ -160,7 +163,7 @@ quick-translate/
 ├─ tools/                # 演示 GIF、社交预览图生成脚本
 ├─ tests/                # 核心/任务/GUI 测试与离线自测
 ├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md
-└─ assets/               # 图标、demo.gif、social-preview.png
+└─ assets/               # 图标、demo.gif、demo-detail.gif、social-preview.png
 ```
 
 ## 许可

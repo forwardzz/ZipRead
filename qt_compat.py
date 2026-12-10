@@ -3,32 +3,37 @@
 
 try:  # Qt 6 / PyQt6：v2.0 主线
     from PyQt6.QtCore import (
-        Qt as _Qt, QPoint, QTimer, QThread, pyqtSignal,
+        Qt as _Qt, QPoint, QRect, QRectF, QTimer, QThread, pyqtSignal,
         QAbstractNativeEventFilter, QEvent, QSize, QMimeData, QByteArray,
     )
     from PyQt6.QtNetwork import QLocalServer, QLocalSocket
     from PyQt6.QtGui import (
-        QIcon, QFont, QColor, QPalette, QPainter, QPixmap, QCursor, QAction,
+        QIcon, QFont, QFontMetrics, QColor, QImage, QPalette, QPainter, QPixmap,
+        QCursor, QAction,
     )
     from PyQt6.QtWidgets import (
         QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
         QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
         QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
         QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea, QPlainTextEdit,
+        QStackedWidget,
     )
     QT6 = True
 except ImportError:  # Qt 5 / PyQt5：兼容旧环境
     from PyQt5.QtCore import (
-        Qt as _Qt, QPoint, QTimer, QThread, pyqtSignal,
+        Qt as _Qt, QPoint, QRect, QRectF, QTimer, QThread, pyqtSignal,
         QAbstractNativeEventFilter, QEvent, QSize, QMimeData, QByteArray,
     )
     from PyQt5.QtNetwork import QLocalServer, QLocalSocket
-    from PyQt5.QtGui import QIcon, QFont, QColor, QPalette, QPainter, QPixmap, QCursor
+    from PyQt5.QtGui import (
+        QIcon, QFont, QFontMetrics, QColor, QImage, QPalette, QPainter, QPixmap, QCursor,
+    )
     from PyQt5.QtWidgets import (
         QApplication, QWidget, QFrame, QLineEdit, QListWidget, QListWidgetItem,
         QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
         QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
         QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea, QPlainTextEdit,
+        QStackedWidget,
     )
     QT6 = False
 
@@ -36,8 +41,10 @@ except ImportError:  # Qt 5 / PyQt5：兼容旧环境
 FRAME_NONE = getattr(QFrame, "NoFrame", None) or QFrame.Shape.NoFrame
 try:
     ANTIALIASING = QPainter.RenderHint.Antialiasing  # PyQt6
+    SMOOTH_TRANSFORM = QPainter.RenderHint.SmoothPixmapTransform
 except AttributeError:
     ANTIALIASING = QPainter.Antialiasing  # PyQt5
+    SMOOTH_TRANSFORM = QPainter.SmoothPixmapTransform
 
 if QT6:
     import enum as _enum

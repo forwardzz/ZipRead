@@ -42,10 +42,20 @@ Compare it with `SHA256SUMS.txt` from the same release.
 - Tray menu: open, search history, settings, run at startup, quit. Single instance.
 - CLI: `python qt.py 刚度` prints results; `python qt.py --copy 苹果` translates and copies to the clipboard.
 
+## Screenshot translation (`Alt+S`)
+
+Press `Alt+S` to freeze the screen, drag a box over the text, and release; the red frame locks and, after the selection stays unchanged for 1 second, the area is OCR'd and translated line by line (click empty space to reselect). Reselecting collapses the old card into a compact waiting state instead of leaving the previous large-selection result on screen; when OCR line boxes overlap heavily only one translation is drawn, and model self-talk such as "here's the translation" is replaced with the original text. The result card defaults to the original screenshot as a backdrop and replaces each OCR line with its translation, preserving table/dashboard layouts; long translations expand into the next cell on the same row instead of stacking vertically. **A normal result uses exactly the selection size** (limited to the available screen area), and is placed right/below/left/above without covering the selection; when none of the four sides can hold it, the card covers the selection in place instead of shrinking the content. Waiting and error states collapse to a compact card. The title and the Text/Original, `⇄` direction, Copy, Retranslate, and Close controls live in a separate toolbar outside the content; the toolbar has no fill, only an accent-colored outline, follows the card, and tries below → above → right → left. Drag from the content area (the whole original view, or empty space in text view). Text view scrolls inside the card when needed; Copy still yields the full text. `Esc` closes the card, toolbar, and frame; original mode copies the full translation, text mode copies the tab-separated table text. The bottom "recognizing…" hint is cleared once translation finishes or fails, and `Tab` toggles between the translation overlay and the untouched screenshot (the toolbar Text/Original switch remains for the table view).
+
+- Recognition uses RapidOCR by default (PP-OCRv6 tiny, onnxruntime CPU): **local, offline, nothing written to disk**. Only the recognized text is sent to the translation endpoint you configured. The tiny models (~6.9 MB) ship with the app, so the first run downloads nothing; switch to the Windows built-in OCR or `auto` in Advanced settings.
+- Requires Windows 10/11 64-bit. RapidOCR needs no system OCR language pack; only the Windows OCR fallback (`shot_ocr_engine=winrt`) requires one (Settings → Time & language → Language & region → Add a language, tick "Optical character recognition"), and shows a hint instead of crashing when it is missing.
+- Up to 60 lines / 4000 characters per batch by default (`shot_max_lines` adjusts only the line cap, 1–240; the per-batch character cap stays 4000); larger selections are split into batches automatically. A single selection is capped at 240 lines / 16000 characters, and only then asks you to narrow it. OCR failures, translation failures, and oversized selections now appear in a result card instead of only a tray hint.
+- Table-like selections use the original-image view by default to preserve the layout; switch to Text to rebuild rows and columns (translation above the original in each cell, widths following the source layout), where Copy all yields tab-separated text.
+- Settings → Advanced: shortcut (`hotkey_screenshot`, default `Alt+S`), OCR engine (`shot_ocr_engine`: `rapid` default / `winrt` / `auto`), OCR language (`shot_ocr_lang`, Windows OCR only: `auto` / `zh-Hans-CN` / `en-US`), upscale small images (`shot_upscale_small`, on by default). The per-batch character cap is fixed at 4000.
+
 ## Requirements
 
 - Windows 10/11, Python 3.10+ (the bundled `.venv` is 3.13; system Python is only for creating the environment and packaging).
-- The only runtime dependency is `PyQt6` — the source keeps a PyQt5 compatibility fallback; HTTP uses `urllib`, Win32 calls use `ctypes` (no `pywin32`, no `openai`).
+- Runtime dependencies: `PyQt6` plus `rapidocr` / `onnxruntime` (the default screenshot OCR); the source keeps a PyQt5 compatibility fallback, HTTP uses `urllib`, Win32 calls use `ctypes` (no `pywin32`, no `openai`).
 - An OpenAI-compatible endpoint; DashScope is the default and needs your own key.
 
 ```bat
@@ -74,6 +84,8 @@ Environment variables override the config (highest priority): `QT_API_KEY`, `QT_
 | --- | --- |
 | `Alt+Q` | Show / hide |
 | `Alt+W` | Translate selection (configurable via `hotkey_selection`) |
+| `Alt+S` | Screenshot translation: drag a box, OCR and translate (configurable via `hotkey_screenshot`) |
+| `Tab` | Screenshot translation: toggle translation overlay / original screenshot |
 | `Enter` | Unchanged input: copy selection and hide; changed input: translate again |
 | `Ctrl+Enter` | Force a new translation |
 | `Alt+Enter` | Copy all candidates (one per line) |
@@ -86,7 +98,7 @@ Environment variables override the config (highest priority): `QT_API_KEY`, `QT_
 
 Everything lives in `%APPDATA%\QuickTranslate\`:
 
-- `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), model list (`models`)
+- `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), model list (`models`), screenshot OCR (`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`)
 - `history.jsonl`: search history, one entry per line, 500 max; compacted by query once over 256 KB
 - `detail_cache.json`: detail cache, 24-hour expiry
 - `app.log`: error log (exceptions only, never the key)
@@ -132,7 +144,7 @@ pip install -r requirements-dev.txt
 pyinstaller --noconfirm --clean QuickTranslate.spec
 ```
 
-Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE), producing a ~27 MB binary. `dist\QuickTranslate.exe` runs on double-click; when launched with arguments from a terminal (`QuickTranslate.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
+Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE) and bundles the RapidOCR models plus onnxruntime, producing a **~103 MB** binary (27 MB for the WinOCR-only build; the extra size is cv2, onnxruntime and the 6.9 MB models). Onefile extracts about 245 MB of runtime on every launch, so `--version` cold start is **~2.8 s** (the old build took ~1.4 s); OCR engine warm-up is ~0.36 s. `dist\QuickTranslate.exe` runs on double-click; when launched with arguments from a terminal (`QuickTranslate.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
 
 > **conda users**: Anaconda's PyQt ships renamed `Qt6Core_conda.dll` files that PyInstaller cannot detect, producing an exe that fails with `ImportError: DLL load failed while importing QtCore`. Create a clean `python -m venv .venv`, `pip install PyQt6 pyinstaller`, and build there — that is how this repo's releases are built.
 
@@ -159,7 +171,7 @@ quick-translate/
 ├─ .github/workflows/    # CI and release
 ├─ tests/                # core/task/GUI tests plus offline self-test
 ├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md
-└─ assets/               # icons, demo.gif, social-preview.png
+└─ assets/               # icons, demo GIFs, social preview, ocr_models/ (RapidOCR tiny models)
 ```
 
 ## License

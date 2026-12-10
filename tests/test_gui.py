@@ -11,8 +11,10 @@ workers = pytest.importorskip("workers")
 
 @pytest.fixture()
 def win(qapp, data_dir, monkeypatch):
-    monkeypatch.setattr(win_platform, "register_hotkey", lambda combo: True)
-    monkeypatch.setattr(win_platform, "unregister_hotkey", lambda: None)
+    monkeypatch.setattr(win_platform, "register_hotkey",
+                        lambda combo, hotkey_id=None: True)
+    monkeypatch.setattr(win_platform, "unregister_hotkey",
+                        lambda hotkey_id=None: None)
     w = qt.MainWindow(qt.load_config())
     yield w
     w.hide()

@@ -23,6 +23,20 @@ from ui_utils import fit_dialog_size
 # 后台线程的强引用，避免对话框关闭后 QThread 被 GC 时仍在运行
 _BG_WORKERS = set()
 
+# OCR 语言：auto 跟随系统，其余为 WinRT 语言标签
+OCR_LANG_OPTIONS = (
+    ("auto", "自动（跟随系统）"),
+    ("zh-Hans-CN", "简体中文"),
+    ("en-US", "英文"),
+)
+
+# OCR 引擎：默认 RapidOCR（PP-OCRv6 tiny），Windows OCR 作为轻量回退
+OCR_ENGINE_OPTIONS = (
+    ("rapid", "RapidOCR · PP-OCRv6 tiny（高精度，默认）"),
+    ("winrt", "Windows OCR（轻量、零依赖）"),
+    ("auto", "自动（优先 RapidOCR）"),
+)
+
 class SettingsDialog(QDialog):
     def __init__(self, cfg, parent=None, dark=None):
         super().__init__(parent)
@@ -99,6 +113,21 @@ class SettingsDialog(QDialog):
         self.hotkey.setPlaceholderText("Alt+Q，支持 Ctrl/Shift/Win 组合")
         self.sel_hotkey = QLineEdit(self.cfg.get("hotkey_selection") or "Alt+W")
         self.sel_hotkey.setPlaceholderText("Alt+W，选中文本后按此键")
+        self.shot_hotkey = QLineEdit(
+            self.cfg.get("hotkey_screenshot") or "Alt+S")
+        self.shot_hotkey.setPlaceholderText("Alt+S，截图后框选翻译")
+        self.ocr_engine = QComboBox()
+        for key, label in OCR_ENGINE_OPTIONS:
+            self.ocr_engine.addItem(label, key)
+        engine = self.cfg.get("shot_ocr_engine") or "rapid"
+        self.ocr_engine.setCurrentIndex(max(0, self.ocr_engine.findData(engine)))
+        self.ocr_lang = QComboBox()
+        for key, label in OCR_LANG_OPTIONS:
+            self.ocr_lang.addItem(label, key)
+        lang = self.cfg.get("shot_ocr_lang") or "auto"
+        self.ocr_lang.setCurrentIndex(max(0, self.ocr_lang.findData(lang)))
+        self.upscale_small = QCheckBox("小图自动放大（模糊小字更准）")
+        self.upscale_small.setChecked(bool(self.cfg.get("shot_upscale_small", True)))
         self.timeout_spin = QSpinBox()
         self.timeout_spin.setRange(3, 120)
         self.timeout_spin.setSuffix(" 秒")
@@ -124,6 +153,10 @@ class SettingsDialog(QDialog):
 
         adv_form.addRow("呼出热键", self.hotkey)
         adv_form.addRow("选中即译", self.sel_hotkey)
+        adv_form.addRow("截图翻译", self.shot_hotkey)
+        adv_form.addRow("识别引擎", self.ocr_engine)
+        adv_form.addRow("OCR 语言（Windows OCR）", self.ocr_lang)
+        adv_form.addRow("", self.upscale_small)
         adv_form.addRow("请求超时", self.timeout_spin)
         adv_form.addRow("候选数", self.cand_spin)
         adv_form.addRow("", self.fb_enabled)
@@ -272,6 +305,11 @@ class SettingsDialog(QDialog):
         cfg["hotkey"] = (self.hotkey.text() or "").strip() or "Alt+Q"
         cfg["hotkey_selection"] = (
             (self.sel_hotkey.text() or "").strip() or "Alt+W")
+        cfg["hotkey_screenshot"] = (
+            (self.shot_hotkey.text() or "").strip() or "Alt+S")
+        cfg["shot_ocr_lang"] = self.ocr_lang.currentData() or "auto"
+        cfg["shot_ocr_engine"] = self.ocr_engine.currentData() or "rapid"
+        cfg["shot_upscale_small"] = bool(self.upscale_small.isChecked())
         cfg["timeout"] = int(self.timeout_spin.value())
         cfg["max_candidates"] = int(self.cand_spin.value())
 
@@ -371,11 +409,12 @@ class SettingsDialog(QDialog):
         try:
             primary = parse_hotkey(self.hotkey.text())
             selection = parse_hotkey(self.sel_hotkey.text())
+            shot = parse_hotkey(self.shot_hotkey.text())
         except ValueError as e:
             self._set_status(str(e), False)
             return
-        if primary == selection:
-            self._set_status("呼出热键和选中即译热键不能相同", False)
+        if len({primary, selection, shot}) < 3:
+            self._set_status("呼出、选中即译、截图翻译三个热键不能相同", False)
             return
         if self.fb_enabled.isChecked():
             if not (self.fb_key.text().strip() and self.fb_base.text().strip()

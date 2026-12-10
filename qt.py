@@ -35,7 +35,8 @@ from config_store import (
     APP_DIR, APP_NAME, APP_VERSION, BASE_DIR, CACHE_MAX_ITEMS, CACHE_PATH, CACHE_TTL,
     CONFIG_PATH, CRYPTPROTECT_UI_FORBIDDEN, DATA_DIR, DEFAULT_CONFIG, FROZEN, HISTORY_PATH,
     HOTKEY_ID, LOG_PATH, MODEL_CHOICES, MODEL_PRESETS, PROVIDER_PRESETS,
-    SELECTION_HOTKEY_ID, SERVER_NAME, STARTUP_DIR, STARTUP_FILE, TRANSLATE_CACHE_PATH,
+    SELECTION_HOTKEY_ID, SERVER_NAME, SHOT_HOTKEY_ID, STARTUP_DIR, STARTUP_FILE,
+    TRANSLATE_CACHE_PATH,
     WINDOW_W, _DATA_BLOB, _blob_from_bytes, _clean_model_entry, _data_override,
     _dpapi_protect, _dpapi_unprotect, _merge_config, _needs_key_migration, _public_config,
     append_history, cache_get, clear_history, compact_history, decrypt_secret,
@@ -65,7 +66,16 @@ from win_platform import (
     unregister_hotkey,
 )
 
-from workers import DetailWorker, TestWorker, TranslateWorker
+from workers import DetailWorker, ShotWorker, TestWorker, TranslateWorker
+
+from shot_types import (
+    NoTextError, OcrError, OcrLine, OcrUnavailableError, RegionTooLargeError, ShotError,
+    ShotResult,
+)
+
+from shot_overlay import ScreenshotOverlay
+
+from shot_window import ShotCard
 
 from ui_utils import _event_global_pos, build_detail_html, fit_dialog_size
 

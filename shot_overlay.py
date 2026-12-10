@@ -1,0 +1,249 @@
+# -*- coding: utf-8 -*-
+"""截图框选遮罩：冻结屏幕图 + 半透明遮罩 + 红框选区。"""
+
+from qt_compat import (
+    ANTIALIASING, QApplication, QColor, QImage, QPainter, QRect, Qt, QWidget, QT6,
+)
+
+if QT6:
+    from PyQt6.QtGui import QPen
+else:
+    from PyQt5.QtGui import QPen
+
+MIN_SELECTION = 8
+MASK_ALPHA = 115          # 45% 黑
+BORDER_COLOR = "#E53935"
+HINT_TEXT = "拖拽选择区域 · Esc / 右键取消"
+
+
+def _event_pos(event):
+    """鼠标事件的控件内逻辑坐标：Qt6 用 position()，Qt5 用 pos()。"""
+    try:
+        return event.position().toPoint()
+    except AttributeError:
+        return event.pos()
+
+
+class ScreenshotOverlay(QWidget):
+    """覆盖虚拟桌面的框选遮罩。
+
+    selected 发出图像内坐标（物理像素，相对冻结图左上角）；
+    canceled 在 Esc / 右键取消时发出（选区过小只提示，不取消）。
+    """
+
+    selected = __import__("qt_compat").pyqtSignal(QRect)
+    canceled = __import__("qt_compat").pyqtSignal()
+    selection_started = __import__("qt_compat").pyqtSignal()
+    original_toggled = __import__("qt_compat").pyqtSignal()
+
+    def __init__(self, frozen, parent=None):
+        super().__init__(parent)
+        self._frozen = frozen
+        self._start = None
+        self._current = None
+        self._dragging = False
+        self._done = False
+        self._locked = False
+        self._hint = HINT_TEXT
+        self.setWindowFlags(
+            Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.setCursor(Qt.CrossCursor)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    # ---------- 生命周期
+
+    def start(self):
+        """覆盖整个虚拟桌面并显示。"""
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            self.setGeometry(screen.virtualGeometry())
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.setFocus(Qt.OtherFocusReason)
+
+    def _finish(self):
+        if self._done:
+            return
+        self._done = True
+        self.hide()
+        self.close()
+
+    def _lock(self):
+        """松手后保留选区：只留遮罩和红框，等用户看结果或重新拖选。"""
+        self._locked = True
+        self._hint = ""
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+
+    def set_hint(self, text):
+        """锁定后仍可显示一条状态提示（如“1 秒后自动翻译”）。"""
+        self._hint = str(text or "")
+        self.update()
+
+    # ---------- 坐标换算
+
+    def _to_image(self, point):
+        w = max(1, self.width())
+        h = max(1, self.height())
+        iw = max(1, self._frozen.width())
+        ih = max(1, self._frozen.height())
+        x = int(round(point.x() * iw / float(w)))
+        y = int(round(point.y() * ih / float(h)))
+        return max(0, min(iw - 1, x)), max(0, min(ih - 1, y))
+
+    def _selection_rect(self):
+        if self._start is None or self._current is None:
+            return QRect()
+        return QRect(self._start, self._current).normalized()
+
+    def physical_scale(self):
+        """冻结图物理像素 / 控件逻辑像素（DPI 200% 时为 2.0）。"""
+        if self._frozen is None or self._frozen.isNull() or self.width() <= 0:
+            return 1.0
+        return self._frozen.width() / float(self.width())
+
+    def image_selection(self):
+        """当前选区换算到图像像素（供测试/调试）。"""
+        rect = self._selection_rect()
+        if rect.isNull():
+            return QRect()
+        x1, y1 = self._to_image(rect.topLeft())
+        x2, y2 = self._to_image(rect.topRight())
+        x3, y3 = self._to_image(rect.bottomLeft())
+        left = min(x1, x2)
+        top = min(y1, y3)
+        right = max(x1, x2)
+        bottom = max(y1, y3)
+        return QRect(left, top, max(0, right - left), max(0, bottom - top))
+
+    # ---------- 鼠标 / 键盘
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.RightButton:
+            self.canceled.emit()
+            self._finish()
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton:
+            pos = _event_pos(event)
+            self._locked = False
+            self._start = pos
+            self._current = pos
+            self._dragging = True
+            self._hint = HINT_TEXT
+            self.setCursor(Qt.CrossCursor)
+            self.selection_started.emit()
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._dragging:
+            self._current = _event_pos(event)
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._dragging:
+            self._dragging = False
+            rect = self._selection_rect()
+            if rect.width() < MIN_SELECTION or rect.height() < MIN_SELECTION:
+                self._hint = "选区太小，请重新框选"
+                self._start = None
+                self._current = None
+                self.update()
+                event.accept()
+                return
+            image_rect = self.image_selection()
+            self._lock()
+            self.selected.emit(image_rect)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Tab, Qt.Key_Backtab):
+            # 翻译完成且卡片还开着时，Tab 用来在原图和译文之间切换。
+            self.original_toggled.emit()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Escape:
+            self.canceled.emit()
+            self._finish()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def focusNextPrevChild(self, next):
+        # Tab 交给卡片切原文，不做焦点遍历。
+        return False
+
+    def closeEvent(self, event):
+        if not self._done:
+            self._done = True
+            self.canceled.emit()
+        super().closeEvent(event)
+
+    # ---------- 绘制
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(ANTIALIASING)
+        if self._frozen is not None and not self._frozen.isNull():
+            p.drawImage(self.rect(), self._frozen)
+        else:
+            p.fillRect(self.rect(), QColor("#000000"))
+
+        rect = self._selection_rect()
+        if rect.isNull() or rect.width() <= 0 or rect.height() <= 0:
+            p.fillRect(self.rect(), QColor(0, 0, 0, MASK_ALPHA))
+        else:
+            self._paint_mask(p, rect)
+            p.setPen(QPen(QColor(BORDER_COLOR), 2))
+            p.drawRect(rect.adjusted(0, 0, -1, -1))
+            if not self._locked:
+                self._paint_handles(p, rect)
+                p.setPen(QColor("#FFFFFF"))
+                p.drawText(rect.left(), max(14, rect.top() - 6),
+                           "%d × %d" % (self.image_selection().width(),
+                                        self.image_selection().height()))
+
+        if self._hint:
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(self.rect().adjusted(0, 0, 0, -14),
+                       Qt.AlignHCenter | Qt.AlignBottom, self._hint)
+        p.end()
+
+    def _paint_mask(self, painter, rect):
+        """选区外铺 45% 黑：四块矩形，避开选区。"""
+        mask = QColor(0, 0, 0, MASK_ALPHA)
+        top = QRect(0, 0, self.width(), max(0, rect.top()))
+        bottom = QRect(0, rect.bottom() + 1, self.width(),
+                       max(0, self.height() - rect.bottom() - 1))
+        left = QRect(0, max(0, rect.top()), max(0, rect.left()),
+                     max(0, rect.height()))
+        right = QRect(rect.right() + 1, max(0, rect.top()),
+                      max(0, self.width() - rect.right() - 1),
+                      max(0, rect.height()))
+        for part in (top, bottom, left, right):
+            if part.width() > 0 and part.height() > 0:
+                painter.fillRect(part, mask)
+
+    @staticmethod
+    def _paint_handles(painter, rect):
+        painter.setPen(QPen(QColor("#FFFFFF"), 1))
+        painter.setBrush(QColor(BORDER_COLOR))
+        size = 6
+        corners = [
+            rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight(),
+        ]
+        for point in corners:
+            painter.drawRect(QRect(point.x() - size // 2, point.y() - size // 2,
+                                   size, size))
+        painter.setBrush(Qt.NoBrush)

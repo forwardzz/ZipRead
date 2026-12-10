@@ -14,7 +14,8 @@ from qt_compat import (
     QAbstractNativeEventFilter, QApplication, QByteArray, QLocalSocket, QMimeData, QTimer,
 )
 from config_store import (
-    APP_DIR, FROZEN, HOTKEY_ID, SELECTION_HOTKEY_ID, SERVER_NAME, STARTUP_DIR, STARTUP_FILE,
+    APP_DIR, FROZEN, HOTKEY_ID, SELECTION_HOTKEY_ID, SERVER_NAME, SHOT_HOTKEY_ID,
+    STARTUP_DIR, STARTUP_FILE,
     log,
 )
 
@@ -189,11 +190,13 @@ class _MSG(ctypes.Structure):
 
 
 class HotkeyFilter(QAbstractNativeEventFilter):
-    def __init__(self, callback, selection_callback=None, theme_callback=None):
+    def __init__(self, callback, selection_callback=None, theme_callback=None,
+                 shot_callback=None):
         super().__init__()
         self.callback = callback
         self.selection_callback = selection_callback
         self.theme_callback = theme_callback
+        self.shot_callback = shot_callback
 
     def nativeEventFilter(self, eventType, message):
         try:
@@ -213,6 +216,9 @@ class HotkeyFilter(QAbstractNativeEventFilter):
                         return True, 0
                     if hotkey_id == SELECTION_HOTKEY_ID and self.selection_callback:
                         QTimer.singleShot(0, self.selection_callback)
+                        return True, 0
+                    if hotkey_id == SHOT_HOTKEY_ID and self.shot_callback:
+                        QTimer.singleShot(0, self.shot_callback)
                         return True, 0
         except Exception as e:
             log("nativeEventFilter 异常：%s" % e)

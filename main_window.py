@@ -17,12 +17,13 @@ from qt_compat import (
     ANTIALIASING, DIALOG_ACCEPTED, EVENT_KEY_PRESS, EVENT_WINDOW_DEACTIVATE,
     FONT_WEIGHT_BOLD, QAction, QApplication, QColor, QCursor, QFont, QFrame,
     QGraphicsDropShadowEffect, QHBoxLayout, QIcon, QLabel, QListWidget, QListWidgetItem,
-    QMenu, QMessageBox, QPainter, QPixmap, QPushButton, QSize, QSystemTrayIcon,
-    QTextBrowser, QTimer, QToolButton, QVBoxLayout, QWidget, Qt, TRAY_DOUBLE_CLICK,
-    TRAY_INFORMATION, TRAY_TRIGGER,
+    QImage, QMenu, QMessageBox, QPainter, QPixmap, QPushButton, QRect, QSize,
+    QSystemTrayIcon, QTextBrowser, QTimer, QToolButton, QVBoxLayout, QWidget, Qt,
+    TRAY_DOUBLE_CLICK, TRAY_INFORMATION, TRAY_TRIGGER,
 )
 from config_store import (
-    APP_NAME, BASE_DIR, PROVIDER_PRESETS, SELECTION_HOTKEY_ID, WINDOW_W, append_history,
+    APP_NAME, BASE_DIR, PROVIDER_PRESETS, SELECTION_HOTKEY_ID, SHOT_HOTKEY_ID,
+    WINDOW_W, append_history,
     clear_history, get_cached_detail, load_detail_cache, load_history, log, migrate_models,
     normalize_models, save_detail_cache,
 )
@@ -37,6 +38,28 @@ from workers import DetailWorker
 from ui_utils import _event_global_pos, build_detail_html
 from widgets import ModelPopup, SmartLineEdit
 from dialogs import HistoryDialog, SettingsDialog
+from shot_overlay import ScreenshotOverlay
+from shot_types import ShotResult
+from shot_window import ShotCard
+
+SHOT_AUTO_DELAY_MS = 1000
+
+
+def _logical_anchor(geometry, rect, scale):
+    """物理像素矩形 → Qt 逻辑坐标矩形（高 DPI 下卡片定位用）。"""
+    try:
+        scale = float(scale or 1.0)
+    except (TypeError, ValueError):
+        scale = 1.0
+    if scale <= 0:
+        scale = 1.0
+    return QRect(
+        int(round((geometry.x() + rect.x()) / scale)),
+        int(round((geometry.y() + rect.y()) / scale)),
+        max(1, int(round(rect.width() / scale))),
+        max(1, int(round(rect.height() / scale))),
+    )
+
 
 class MainWindow(QWidget):
     def __init__(self, cfg):
@@ -61,6 +84,19 @@ class MainWindow(QWidget):
         self._hotkey_retry = 0
         self._active_selection_hotkey = self.cfg.get("hotkey_selection", "Alt+W")
         self._selection_hotkey_ok = False
+        self._active_shot_hotkey = self.cfg.get("hotkey_screenshot", "Alt+S")
+        self._shot_hotkey_ok = False
+        self._shot_busy = False
+        self._shot_overlay = None
+        self._shot_card = None
+        self._shot_frozen = None
+        self._shot_anchor = None
+        self._shot_workers = []
+        self._shot_pending = None
+        self._shot_place_pending = False
+        self._shot_timer = QTimer(self)
+        self._shot_timer.setSingleShot(True)
+        self._shot_timer.timeout.connect(self._start_pending_shot)
         self._history = load_history()
         self._cache = load_detail_cache()
         self._dark = resolve_dark(self.cfg)
@@ -347,6 +383,10 @@ class MainWindow(QWidget):
         act_open.triggered.connect(self.toggle_window)
         self.act_open = act_open
         menu.addAction(act_open)
+        act_shot = QAction("截图翻译（%s）" % self._active_shot_hotkey, self)
+        act_shot.triggered.connect(self.start_shot)
+        self.act_shot = act_shot
+        menu.addAction(act_shot)
         menu.addSeparator()
         act_history = QAction("历史记录…", self)
         act_history.triggered.connect(self.open_history)
@@ -409,10 +449,12 @@ class MainWindow(QWidget):
                 self._hotkey_retry = 0
                 QTimer.singleShot(3000, self._retry_hotkey)
         self._register_selection_hotkey()
+        self._register_shot_hotkey()
         if not hasattr(self, "_filter"):
             self._filter = HotkeyFilter(self.toggle_window,
                                         self.selection_translate,
-                                        self.apply_theme)
+                                        self.apply_theme,
+                                        shot_callback=self.start_shot)
             QApplication.instance().installNativeEventFilter(self._filter)
         self._update_tray_tooltip()
 
@@ -430,6 +472,279 @@ class MainWindow(QWidget):
                 % (self._active_selection_hotkey, e))
         if not self._selection_hotkey_ok:
             log("选中即译热键注册失败：%s" % self._active_selection_hotkey)
+
+    # ---------- 截图翻译
+
+    def _shot_error(self, msg):
+        log("截图翻译：%s" % msg)
+        try:
+            self._toast(str(msg), "#C0392B")
+        except Exception:
+            pass
+        if getattr(self, "tray", None) is not None:
+            try:
+                self.tray.showMessage(APP_NAME, str(msg), TRAY_INFORMATION, 3500)
+            except Exception:
+                pass
+
+    def _show_shot_error_card(self, msg):
+        """后台线程失败也弹一张可见卡片，不再只靠托盘气泡。"""
+        msg = str(msg or "截图翻译失败")
+        card = self._shot_card
+        if card is not None:
+            card.show_error(msg)
+        else:
+            result = ShotResult(image=QImage(), lines=[], error=msg)
+            card = ShotCard(result, self.cfg, dark=self._dark)
+            card.retranslate.connect(self.retranslate_shot)
+            card.direction_changed.connect(self.retranslate_shot)
+            card.closed.connect(self._on_shot_card_closed)
+            self._shot_card = card
+            if self._shot_anchor is not None:
+                card.place_near(self._shot_anchor)
+            self._shot_place_pending = False
+        card.show()
+        card.raise_()
+        card.toolbar.raise_()
+        return card
+
+    def _register_shot_hotkey(self):
+        """注册截图翻译热键；与呼出/选中热键冲突时跳过，不影响启动。"""
+        self._active_shot_hotkey = self.cfg.get("hotkey_screenshot") or "Alt+S"
+        self._shot_hotkey_ok = False
+        try:
+            want = win_platform.parse_hotkey(self._active_shot_hotkey)
+        except Exception as e:
+            log("截图热键格式无效：%s（%s）" % (self._active_shot_hotkey, e))
+            return
+        taken = set()
+        for combo in (self._active_hotkey, self._active_selection_hotkey):
+            try:
+                taken.add(win_platform.parse_hotkey(combo))
+            except Exception:
+                pass
+        if want in taken:
+            log("截图热键与其它热键冲突，跳过注册：%s" % self._active_shot_hotkey)
+            return
+        try:
+            if win_platform.register_hotkey(self._active_shot_hotkey, SHOT_HOTKEY_ID):
+                self._shot_hotkey_ok = True
+        except Exception as e:
+            log("截图热键注册异常 %s：%s" % (self._active_shot_hotkey, e))
+        if self._shot_hotkey_ok:
+            log("截图热键已注册：%s" % self._active_shot_hotkey)
+        else:
+            log("截图热键注册失败：%s" % self._active_shot_hotkey)
+
+    def start_shot(self):
+        """Alt+S：冻结屏幕 -> 框选 -> OCR + 翻译 -> 结果卡片。"""
+        if self._modal_active() or getattr(self, "_shot_busy", False):
+            return
+        if self._shot_overlay is not None or self._shot_card is not None:
+            return
+        try:
+            import screenshot_capture
+            frozen = screenshot_capture.capture_desktop()
+        except Exception as e:
+            self._shot_error("截图失败：%s" % e)
+            return
+        if frozen is None or frozen.isNull():
+            self._shot_error("截图失败：没有拿到屏幕图像")
+            return
+        try:
+            luma = screenshot_capture.average_luma(frozen)
+        except Exception:
+            luma = 255.0
+        if luma < 8.0:
+            self._shot_error("该窗口禁止截屏（画面全黑），换个窗口再试")
+            return
+        self._shot_frozen = frozen
+        self._shot_busy = True
+        overlay = ScreenshotOverlay(frozen)
+        self._shot_overlay = overlay
+        overlay.selected.connect(self._on_shot_region)
+        overlay.canceled.connect(self._on_shot_canceled)
+        overlay.selection_started.connect(self._on_shot_reselect)
+        overlay.original_toggled.connect(self._on_shot_toggle_original)
+        overlay.start()
+
+    def _close_shot_overlay(self):
+        overlay, self._shot_overlay = self._shot_overlay, None
+        if overlay is not None and hasattr(overlay, "close"):
+            try:
+                overlay.close()
+            except Exception:
+                pass
+
+    def _on_shot_canceled(self):
+        self._shot_timer.stop()
+        self._shot_pending = None
+        self._shot_place_pending = False
+        self._shot_busy = False
+        self._close_shot_overlay()
+        self._shot_frozen = None
+        card, self._shot_card = self._shot_card, None
+        if card is not None:
+            try:
+                card.close()
+            except Exception:
+                pass
+
+    def _on_shot_reselect(self):
+        """重新拖选：取消上一轮的 1 秒计时，等新选区稳定后再翻译。"""
+        self._shot_timer.stop()
+        self._shot_pending = None
+        self._shot_place_pending = True
+        self._shot_busy = True
+        card = self._shot_card
+        if card is not None and hasattr(card, "show_loading"):
+            card.show_loading("等待选区稳定…")
+
+    def _on_shot_region(self, rect):
+        overlay = self._shot_overlay
+        frozen = self._shot_frozen
+        self._shot_timer.stop()
+        self._shot_pending = None
+        if frozen is None or rect is None or rect.isNull():
+            self._shot_busy = False
+            self._close_shot_overlay()
+            self._shot_error("选区无效，请重新截图")
+            return
+        try:
+            import screenshot_capture
+            image = screenshot_capture.crop_region(frozen, rect)
+            geometry = screenshot_capture.virtual_desktop_geometry()
+        except Exception as e:
+            self._shot_busy = False
+            self._close_shot_overlay()
+            self._shot_error("裁剪选区失败：%s" % e)
+            return
+        if image is None or image.isNull():
+            self._shot_busy = False
+            self._close_shot_overlay()
+            self._shot_error("选区太小或超出屏幕，请重新框选")
+            return
+        scale = 1.0
+        try:
+            if overlay is not None:
+                scale = overlay.physical_scale()
+        except Exception:
+            scale = 1.0
+        self._shot_anchor = _logical_anchor(geometry, rect, scale)
+        self._shot_pending = image
+        self._shot_place_pending = True
+        self._shot_busy = True
+        card = self._shot_card
+        if card is not None and hasattr(card, "show_loading"):
+            card.show_loading("正在识别新选区…")
+        try:
+            if overlay is not None:
+                overlay.set_hint("选区已锁定 · 1 秒后自动翻译 · 点空白可重新框选")
+        except Exception:
+            pass
+        # 选区稳定 1 秒再翻译；1 秒内重新框选会重置计时。
+        self._shot_timer.start(SHOT_AUTO_DELAY_MS)
+
+    def _start_pending_shot(self):
+        image, self._shot_pending = self._shot_pending, None
+        if image is None:
+            self._shot_busy = False
+            return
+        if self._shot_overlay is None:
+            self._shot_busy = False
+            return
+        try:
+            self._shot_overlay.set_hint("正在识别文字并翻译…")
+        except Exception:
+            pass
+        self._shot_busy = False
+        self._run_shot_worker(workers.ShotWorker(self.cfg, image=image))
+
+    def _run_shot_worker(self, worker):
+        self._shot_workers.append(worker)
+        worker.done.connect(self._on_shot_done)
+        worker.fail.connect(self._on_shot_fail)
+        worker.finished.connect(
+            lambda w=worker: self._cleanup_shot_worker(w))
+        worker.start()
+
+    def _cleanup_shot_worker(self, worker):
+        if worker in self._shot_workers:
+            self._shot_workers.remove(worker)
+        try:
+            worker.deleteLater()
+        except Exception:
+            pass
+
+    def _on_shot_done(self, result):
+        if result is None:
+            self._shot_error("截图翻译没有返回结果")
+            return
+        card = self._shot_card
+        created = card is None
+        if card is not None:
+            card.update_result(result)
+        else:
+            card = ShotCard(result, self.cfg, dark=self._dark)
+            card.retranslate.connect(self.retranslate_shot)
+            card.direction_changed.connect(self.retranslate_shot)
+            card.closed.connect(self._on_shot_card_closed)
+            self._shot_card = card
+        # 只有新卡片/新选区才重新定位；用户拖动过或点“重译”时保持原位。
+        if (created or self._shot_place_pending) and self._shot_anchor is not None:
+            card.place_near(self._shot_anchor)
+            self._shot_place_pending = False
+        card.show()
+        card.raise_()
+        card.toolbar.raise_()
+        # 结果已出：清掉底部「正在识别文字并翻译…」，否则会一直挂在桌面上。
+        self._clear_shot_hint()
+        err = getattr(result, "error", "") or ""
+        if err:
+            self._shot_error(str(err))
+
+    def _on_shot_fail(self, msg):
+        message = str(msg or "截图翻译失败")
+        self._shot_busy = False
+        self._show_shot_error_card(message)
+        self._clear_shot_hint()
+        self._shot_error(message)
+
+    def _on_shot_toggle_original(self):
+        """遮罩层按 Tab：转给结果卡片切原文/译文。"""
+        card = self._shot_card
+        if card is not None and hasattr(card, "toggle_original"):
+            card.toggle_original()
+
+    def _clear_shot_hint(self):
+        overlay = self._shot_overlay
+        if overlay is None or not hasattr(overlay, "set_hint"):
+            return
+        try:
+            overlay.set_hint("")
+        except Exception:
+            pass
+
+    def _on_shot_card_closed(self):
+        self._shot_card = None
+        self._shot_timer.stop()
+        self._shot_pending = None
+        self._shot_place_pending = False
+        self._close_shot_overlay()
+        self._shot_frozen = None
+
+    def retranslate_shot(self, direction=None):
+        card = self._shot_card
+        if card is None or card.result is None:
+            return
+        lines = list(getattr(card.result, "lines", []) or [])
+        if not lines:
+            self._shot_error("没有可重译的文字")
+            return
+        target = direction or getattr(card.result, "direction", "")
+        self._run_shot_worker(workers.ShotWorker(
+            self.cfg, lines=lines, direction=target, force=True))
+
 
     def _retry_hotkey(self):
         """回退到备用热键后，重试用户配置的热键（旧实例退出需要时间）。"""
@@ -460,6 +775,9 @@ class MainWindow(QWidget):
         if hasattr(self, "act_open"):
             label = self._active_hotkey if self._hotkey_ok else "热键不可用"
             self.act_open.setText("打开 / 关闭（%s）" % label)
+        if hasattr(self, "act_shot"):
+            shot = self._active_shot_hotkey if self._shot_hotkey_ok else "热键不可用"
+            self.act_shot.setText("截图翻译（%s）" % shot)
 
     def _modal_active(self):
         return bool(self._modal_open or QApplication.activeModalWidget())
@@ -531,7 +849,11 @@ class MainWindow(QWidget):
             log("还原剪贴板失败：%s" % e)
 
     def _force_foreground(self, tries=3):
-        hwnd = wt.HWND(int(self.winId()))
+        try:
+            hwnd = wt.HWND(int(self.winId()))
+        except (RuntimeError, AttributeError):
+            # 120 ms 重试定时器可能在窗口销毁后才触发，拿到已删除对象直接收手
+            return
         try:
             u32 = ctypes.windll.user32
             k32 = ctypes.windll.kernel32
@@ -1178,6 +1500,14 @@ class MainWindow(QWidget):
             self._install_hotkey()
             if not self._hotkey_ok:
                 self._toast("热键注册失败：%s" % combo, "#C0392B")
+        shot_combo = self.cfg.get("hotkey_screenshot", "Alt+S")
+        if shot_combo != self._active_shot_hotkey or not self._shot_hotkey_ok:
+            self._register_shot_hotkey()
+        if self._shot_card is not None:
+            self._shot_card.cfg = dict(self.cfg)
+            self._shot_card._dark = self._dark
+            self._shot_card._apply_style()
+            self._shot_card.toolbar._apply_style()
         self._update_tray_tooltip()
         if self._model_popup is not None:
             self._model_popup.hide()
@@ -1189,10 +1519,23 @@ class MainWindow(QWidget):
         if getattr(self, "_quitting", False):
             return
         self._quitting = True
+        self._shot_timer.stop()
         win_platform.unregister_hotkey()
+        try:
+            win_platform.unregister_hotkey(SHOT_HOTKEY_ID)
+        except Exception:
+            pass
         if hasattr(self, "tray"):
             self.tray.hide()
-        workers = list(self._workers) + list(self._detail_workers)
+        for widget in (getattr(self, "_shot_overlay", None),
+                       getattr(self, "_shot_card", None)):
+            if widget is not None:
+                try:
+                    widget.close()
+                except Exception:
+                    pass
+        workers = (list(self._workers) + list(self._detail_workers)
+                   + list(getattr(self, "_shot_workers", [])))
         for worker in workers:
             try:
                 worker.wait(250)

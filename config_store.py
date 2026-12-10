@@ -16,6 +16,7 @@ APP_VERSION = "2.0.0"
 WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SELECTION_HOTKEY_ID = 0x51A8
+SHOT_HOTKEY_ID = 0x51A9
 SERVER_NAME = "QuickTranslate-" + (os.environ.get("USERNAME") or "user")
 
 _data_override = os.environ.get("QT_DATA_DIR")
@@ -90,6 +91,11 @@ DEFAULT_CONFIG = {
     "extra_headers": {},
     "hotkey": "Alt+Q",
     "hotkey_selection": "Alt+W",
+    "hotkey_screenshot": "Alt+S",
+    "shot_ocr_lang": "auto",
+    "shot_ocr_engine": "rapid",
+    "shot_upscale_small": True,
+    "shot_max_lines": 60,
     "custom_models": [],
     "max_candidates": 3,
     "timeout": 15,

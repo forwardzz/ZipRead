@@ -47,10 +47,20 @@ certutil -hashfile QuickTranslate-2.0.0-win64.exe SHA256
 - 托盘菜单：打开、搜索历史、设置、开机自启、退出；单实例运行。
 - 命令行：`python qt.py 刚度` 直接打印；`python qt.py --copy 苹果` 翻译并写入剪贴板（供脚本调用）。
 
+## 截图翻译（`Alt+S`）
+
+按 `Alt+S` 冻结屏幕，拖框选住要翻译的区域，松开后锁定红框；选区稳定 1 秒后自动做 OCR 并按行批量翻译，期间点空白可重新框选；重新框选时旧卡片立即收成紧凑等待态，不再把上一轮大选区结果留在屏上。原图叠译遇到 OCR 行框大面积重叠时同一区域只画一条，模型把「以下是翻译」这类自述当译文返回时回退原文。结果卡片默认以选区原图为底图，按每条 OCR 行框把原文替换成译文，保留表格/仪表盘版式；译文比原文长时向同排下一格扩展，不会把整行挤成竖排。**正常结果的内容区与选区同尺寸**（受屏幕可用区限制），先按右侧/下方/左侧/上方找不压选区且完整可见的位置；四边都放不下时直接覆盖选区原位，不再为了塞进侧边缩小内容。等待/识别失败时收成紧凑卡片。标题与「文本 / 原图」「`⇄` 方向」「复制」「重译」「关闭」都在内容区外侧的独立工具条里；工具条不填背景，只用一圈强调色边框圈住，并跟随卡片移动，位置按下方→上方→右侧→左侧寻找。卡片内容区可拖动（原图模式整块可拖，文本模式从空白处拖）。文本视图内容超出内容区时在卡片内滚动，复制仍是完整文本。`Esc` 同时关闭卡片、工具条和选框；原图视图复制完整译文，文本视图复制表格制表符文本。翻译完成或失败后底部「正在识别文字并翻译…」提示自动清除；按 `Tab` 在译文叠图与原始截图之间切换（工具条「文本 / 原图」保留，用于切回表格）。
+
+- 识别默认用 RapidOCR（PP-OCRv6 tiny，onnxruntime CPU 推理），**本地完成、不联网、不落盘**；只有识别出的文字会发给你配置的翻译接口。tiny 模型（约 6.9 MB）随程序内置，首次运行无需下载；高级设置可切回 Windows 自带 OCR 或「自动」。
+- 需要 Windows 10/11 64 位。RapidOCR 不依赖系统 OCR 语言包；只有切到 Windows OCR（`shot_ocr_engine=winrt`）时，才需要装中文/英文 OCR 语言包（设置 → 时间和语言 → 语言和区域 → 添加语言时勾选「光学字符识别」），缺语言包会给出提示，不会崩。
+- 单批默认最多 60 行 / 4000 字（`shot_max_lines` 只调行数上限 1–240，单批字数仍为 4000），超出会自动拆成多批翻译；单次选区硬上限 240 行 / 16000 字，超过才提示缩小范围。识别失败、翻译失败或选区过大都会弹出结果卡片说明原因，不再只亮托盘提示。
+- 表格类选区默认用原图对照保留版式；切到文本视图会按行列重建，每格译文在上、原文小字在下，列宽按原位置对齐，复制得到制表符分隔的二维文本。
+- 设置 → 高级设置可改：截图热键（`hotkey_screenshot`，默认 `Alt+S`）、识别引擎（`shot_ocr_engine`：`rapid` 默认 / `winrt` / `auto`）、OCR 语言（`shot_ocr_lang`，仅 Windows OCR 生效：`auto` / `zh-Hans-CN` / `en-US`）、小图放大（`shot_upscale_small`，默认开）。单批字数上限固定 4000 字。
+
 ## 环境
 
 - Windows 10/11，Python 3.10+（仓库自带 `.venv` 为 3.13；系统 Python 只在建环境/打包时用）。
-- 依赖只有 `PyQt6`（源码保留 PyQt5 兼容回退；HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
+- 依赖：`PyQt6` + `rapidocr` / `onnxruntime`（截图翻译默认引擎；HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
 - 有可用的 OpenAI 兼容翻译接口；默认走 DashScope，需要自己的 API Key。
 
 ```bat
@@ -79,6 +89,8 @@ pythonw qt.py
 | --- | --- |
 | `Alt+Q` | 呼出 / 隐藏 |
 | `Alt+W` | 选中即译（高级设置可改 `hotkey_selection`） |
+| `Alt+S` | 截图翻译：拖框识别并翻译（高级设置可改 `hotkey_screenshot`） |
+| `Tab` | 截图翻译：译文叠图 / 原始截图切换 |
 | `Enter` | 输入未改：复制选中候选并隐藏；输入改过：重新翻译 |
 | `Ctrl+Enter` | 强制重新翻译 |
 | `Alt+Enter` | 复制全部候选（每行一个） |
@@ -91,7 +103,7 @@ pythonw qt.py
 
 全部在 `%APPDATA%\QuickTranslate\`：
 
-- `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、模型列表（`models`）
+- `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、模型列表（`models`）、截图翻译（`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`）
 - `history.jsonl`：搜索历史，一行一条，最多 500 条；文件超过 256 KB 自动按查询去重压缩
 - `detail_cache.json`：详情缓存，24 小时过期
 - `app.log`：错误日志（仅记录异常，不记录 Key）
@@ -137,7 +149,7 @@ pip install -r requirements-dev.txt
 pyinstaller --noconfirm --clean QuickTranslate.spec
 ```
 
-打包参数集中在 `QuickTranslate.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，产物约 27 MB。生成的 `dist\QuickTranslate.exe` 可直接双击；从终端带参数运行（`QuickTranslate.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
+打包参数集中在 `QuickTranslate.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，并内置 RapidOCR 模型与 onnxruntime，产物约 **103 MB**（纯 WinOCR 版为 27 MB，多出的体积主要是 cv2、onnxruntime 与 6.9 MB 模型）。onefile 每次启动都要解压约 245 MB 运行库，`--version` 冷启动约 **2.8 s**（旧包约 1.4 s）；OCR 引擎预热后约 0.36 s。生成的 `dist\QuickTranslate.exe` 可直接双击；从终端带参数运行（`QuickTranslate.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
 
 > **conda 用户注意**：anaconda 自带的 PyQt 用的是改名后的 `Qt6Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt6 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
 
@@ -163,7 +175,7 @@ quick-translate/
 ├─ tools/                # 图标、演示 GIF、社交预览图生成脚本
 ├─ tests/                # 核心/任务/GUI 测试与离线自测
 ├─ README.md / README_EN.md / REVIEW.md / CHANGELOG.md
-└─ assets/               # 图标、demo.gif、demo-detail.gif、social-preview.png
+└─ assets/               # 图标、demo GIF、社交预览图、ocr_models/（RapidOCR tiny 模型）
 ```
 
 ## 许可

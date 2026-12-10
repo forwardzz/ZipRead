@@ -291,3 +291,220 @@ def fetch_detail(cfg, word):
     if not isinstance(data, dict):
         raise LLMError("详情 JSON 结构异常")
     return _normalize_detail(data)
+
+
+# ---------------------------------------------------------------- 截图逐行翻译
+# 截图场景：一次请求翻译多行 OCR 文本，要求等长 JSON 数组；失败降级逐行。
+# 只追加代码，不改动上面的既有函数。
+
+SHOT_CACHE_TTL = 24 * 3600
+SHOT_CACHE_LIMIT = 100
+_SHOT_CACHE_PREFIX = "shot"
+_SHOT_LINES_RULE = (
+    "本次是屏幕截图逐行翻译：输入是 JSON 对象 {\"lines\": [...]}，lines 是要翻译的文本行。"
+    "请忽略上面关于单词返回多行候选的说明，改为：逐行翻译，只输出一个 JSON 字符串数组，"
+    "数组长度必须与输入行数完全一致；不要合并、拆分、增删行；纯数字或纯符号行原样返回；"
+    "不要输出解释、编号、代码块或任何数组之外的内容。"
+    "中文单字若是量词或表格标签（如“行”“位”“个”“条”“页”“列”），"
+    "必须结合上下文译成对应英文（如 行→rows、位→items/positions），不要原样保留汉字。"
+)
+
+
+class UnalignedError(LLMError):
+    """批量译文与原文行数不一致，且逐行降级仍然失败。
+
+    text 保存模型返回的整段译文，UI 可在标红的「未对齐」卡片里直接展示。
+    """
+
+    def __init__(self, message, text=""):
+        super(UnalignedError, self).__init__(message)
+        self.text = text or ""
+
+
+def _line_text(value):
+    text = getattr(value, "text", value)
+    return str(text or "")
+
+
+def _strip_fence(content):
+    text = (content or "").strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _parse_json_array(content):
+    """尽量把模型输出解析成字符串数组；失败返回 None。"""
+    text = _strip_fence(content)
+    if not text:
+        return None
+    candidates = [text]
+    match = re.search(r"\[[\s\S]*\]", text)
+    if match and match.group(0) != text:
+        candidates.append(match.group(0))
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except Exception:
+            continue
+        if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
+            return [item.strip() for item in data]
+    return None
+
+
+def _unaligned_text(content):
+    parsed = _parse_json_array(content)
+    if parsed:
+        return "\n".join(parsed)
+    return _strip_fence(content)
+
+
+# 模型偶尔会把“原文似乎被截断 / 以下是译文”这类自述塞进数组元素。
+# 这类文本不是译文，绘图时会盖在原文上造成串字，识别到就回退原文。
+_META_TRANSLATION_MARKERS = (
+    "the text appears",
+    "based on what's given",
+    "based on the given",
+    "here's the translation",
+    "here is the translation",
+    "the provided text appears",
+    "the provided url",
+    "as an ai",
+    "i only translate",
+    "以下是翻译",
+    "以下是译文",
+    "这段文字似乎",
+)
+
+
+def _is_meta_translation(source, value):
+    """判断 value 是否是模型自述而非译文；是则调用方应回退原文。"""
+    text = str(value or "").strip()
+    if not text:
+        return False
+    head = text.casefold()[:200]
+    source_text = str(source or "").casefold()
+    for marker in _META_TRANSLATION_MARKERS:
+        if marker in head and marker not in source_text:
+            return True
+    return False
+
+
+def _clean_shot_values(sources, values):
+    """把混进译文数组的模型自述替换回原文，保持数组等长。"""
+    cleaned = []
+    for source, value in zip(sources, values):
+        text = str(value or "")
+        if _is_meta_translation(source, text):
+            text = source
+        cleaned.append(text)
+    return cleaned
+
+
+def _translate_one_line(cfg, text, direction, domain):
+    system = build_translate_system(direction, domain) + (
+        "\n本次只翻译一行屏幕文本，只输出这一行的译文，不要 JSON、不要编号、不要解释；"
+        "如果原文是纯数字或符号，原样输出。"
+    )
+    content = chat(cfg, [
+        {"role": "system", "content": system},
+        {"role": "user", "content": text},
+    ], max_tokens=256)
+    value = _strip_fence(content)
+    lines = [row.strip() for row in value.splitlines() if row.strip()]
+    if not lines:
+        return ""
+    return " / ".join(lines)
+
+
+def _translate_each_line(cfg, texts, direction, domain):
+    """逐行并发（2 路）降级翻译；任何一行失败返回 None。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def work(item):
+        try:
+            return _translate_one_line(cfg, item, direction, domain)
+        except LLMError:
+            raise
+        except Exception as e:
+            raise LLMError("逐行翻译失败：%s" % e)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(work, texts))
+    if len(results) != len(texts) or any(not item for item in results):
+        return None
+    return results
+
+
+def translate_lines(cfg, lines, direction="auto", domain="general", force=False) -> list[str]:
+    """把多行 OCR 文本翻译成等长译文列表。
+
+    - 纯数字 / 纯符号行不请求模型，原样回填；
+    - 先请求等长 JSON 数组，解析失败重试一次；行数仍不符则逐行降级（并发 2）；
+    - 逐行仍失败抛 UnalignedError，text 为最后一次批量返回的整段译文；
+    - 成功结果按 shot|<model>|<direction>|<拼接文本> 缓存 24h / 100 条。
+    """
+    texts = [_line_text(item) for item in (lines or [])]
+    if not texts:
+        return []
+    cfg = cfg or {}
+    direction = (direction or "auto").strip()
+    if direction == "auto":
+        direction = detect_direction("\n".join(texts))
+    if direction not in TRANSLATE_DIRECTIONS:
+        raise ValueError("未知翻译方向：%s" % direction)
+    domain = domain or "general"
+
+    result = list(texts)
+    pending = [index for index, text in enumerate(texts) if is_translatable(text)]
+    if not pending:
+        return result
+    payload = [texts[index] for index in pending]
+
+    cache_key = "%s|%s|%s|%s" % (
+        _SHOT_CACHE_PREFIX,
+        cfg.get("model") or "",
+        direction,
+        "\n".join(payload),
+    )
+    cache = config_store.load_cache(config_store.TRANSLATE_CACHE_PATH)
+    if not force:
+        hit = config_store.cache_get(cache, cache_key, SHOT_CACHE_TTL)
+        if isinstance(hit, list) and len(hit) == len(payload):
+            for index, value in zip(pending, _clean_shot_values(payload, hit)):
+                result[index] = str(value)
+            return result
+
+    system = build_translate_system(direction, domain) + "\n" + _SHOT_LINES_RULE
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps({"lines": payload}, ensure_ascii=False)},
+    ]
+    translated = None
+    last_content = ""
+    for attempt in range(2):
+        last_content = chat(cfg, messages, max_tokens=min(4096, max(256, 64 * len(payload))))
+        parsed = _parse_json_array(last_content)
+        if parsed is not None and len(parsed) == len(payload):
+            translated = parsed
+            break
+        if attempt == 0:
+            messages = messages + [
+                {"role": "assistant", "content": last_content[:2000]},
+                {"role": "user", "content":
+                    "输出不是与输入等长的 JSON 字符串数组。请只输出 JSON 数组，"
+                    "元素个数必须为 %d。" % len(payload)},
+            ]
+
+    if translated is None:
+        translated = _translate_each_line(cfg, payload, direction, domain)
+        if translated is None:
+            raise UnalignedError("译文与原文行数不一致，请重试", text=_unaligned_text(last_content))
+
+    translated = _clean_shot_values(payload, translated)
+    for index, value in zip(pending, translated):
+        result[index] = value
+    cache[cache_key] = {"ts": time.time(), "data": list(translated)}
+    config_store.save_cache(config_store.TRANSLATE_CACHE_PATH, cache,
+                            ttl=SHOT_CACHE_TTL, limit=SHOT_CACHE_LIMIT)
+    return result

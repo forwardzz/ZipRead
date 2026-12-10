@@ -17,12 +17,12 @@
 
 ## 下载（免安装）
 
-到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-2.1.0-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。
+到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-2.2.0-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\QuickTranslate\config.json`，API Key 只存本地、不写进程序。
 
 下载后建议校验完整性：
 
 ```bat
-certutil -hashfile QuickTranslate-2.1.0-win64.exe SHA256
+certutil -hashfile QuickTranslate-2.2.0-win64.exe SHA256
 ```
 
 与 Release 里的 `SHA256SUMS.txt` 对照，一致即可确认文件没被篡改或下载不完整。

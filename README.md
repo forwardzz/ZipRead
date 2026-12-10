@@ -60,7 +60,9 @@ certutil -hashfile QuickTranslate-2.2.0-win64.exe SHA256
 ## 环境
 
 - Windows 10/11，Python 3.10+（仓库自带 `.venv` 为 3.13；系统 Python 只在建环境/打包时用）。
-- 依赖：`PyQt6` + `rapidocr` / `onnxruntime`（截图翻译默认引擎；HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
+- 依赖：`PyQt6` + `rapidocr>=3.10` / `onnxruntime`（截图翻译默认引擎；HTTP 走标准库 `urllib`，Win32 调用走 `ctypes`，不需要 `pywin32` / `openai`）。
+  - 注意是新包 `rapidocr`（`>=3.10`，导入名为 `rapidocr`），**不是**旧包 `rapidocr-onnxruntime`（导入名为 `rapidocr_onnxruntime`）。
+  - 若装在已含 `opencv-python` 的 conda 环境里，为避免与 `opencv-python-headless` 冲突，建议用干净 venv，或先装 `omegaconf` 再执行 `pip install --no-deps "rapidocr>=3.10"`。
 - 有可用的 OpenAI 兼容翻译接口；默认走 DashScope，需要自己的 API Key。
 
 ```bat
@@ -74,6 +76,8 @@ pip install -r requirements.txt
 ```bat
 pythonw qt.py
 ```
+
+> **解释器选择提醒**：`start.vbs` 会依次使用 `C:\ProgramData\anaconda3\pythonw.exe` 或系统 `PATH` 中的 `pythonw.exe`（**不会自动进 `.venv`**）；`start_debug.bat` 则优先使用 `.venv\Scripts\python.exe`。请确保实际启动所用的 Python 环境已安装上述依赖；若依赖装在虚拟环境里，直接用 `.venv\Scripts\pythonw.exe qt.py` 启动（或使用免装 Python 的 Release 便携 exe）。
 
 首次启动若没有 Key，会弹出设置窗；也可以右键托盘图标 →「设置」：
 
@@ -155,6 +159,11 @@ pyinstaller --noconfirm --clean QuickTranslate.spec
 
 ## 常见问题
 
+- **截图翻译提示「系统未安装 WinRT OCR 组件：No module named 'winrt'」**：默认引擎 `RapidOCR` 不可用（未在当前运行的 Python 环境安装 `rapidocr>=3.10`，或只装了旧的 `rapidocr-onnxruntime`）时，程序会自动回退到 Windows OCR（`winrt`），若同时也没装 `winrt` 依赖包就会报此错（在设置里主动切到 `Windows OCR` 但缺 `winrt` 包也会同样报错）。处理方式：
+  1. 确认实际运行 `qt.py` 的解释器（如 `start.vbs` 走的 `PATH` Python/conda，而非 `.venv`），在该环境中执行 `pip install -r requirements.txt`；
+  2. 装完依赖后**退出并重启**托盘里的 QuickTranslate 进程；
+  3. 保持设置 → 高级设置中的「识别引擎」为默认的 `RapidOCR` 或「自动」（若确需用 `Windows OCR`，需额外安装 `winrt-runtime` 及 `winrt-Windows.Media.Ocr` 等投影包，并在系统语言设置中勾选安装对应「光学字符识别」包）；
+  4. 或直接下载运行 Release 便携版 `QuickTranslate-<ver>-win64.exe`（已内置全部依赖与模型）。
 - **提示「API Key 无效或未授权（401）」**：Key 填错、过期，或 Base URL 与服务商不匹配。
 - **请求超时**：默认 15 秒；代理不稳定时在设置里换模型，或检查 `HTTP_PROXY` / `HTTPS_PROXY`。
 - **热键没反应**：`Alt+Q` / `Alt+W` 被其他软件占用时，到「高级设置」里改，或直接编辑 `config.json` 的 `hotkey` / `hotkey_selection`（如 `ctrl+alt+q`）。

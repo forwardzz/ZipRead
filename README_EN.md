@@ -55,7 +55,9 @@ Press `Alt+S` to freeze the screen, drag a box over the text, and release; the r
 ## Requirements
 
 - Windows 10/11, Python 3.10+ (the bundled `.venv` is 3.13; system Python is only for creating the environment and packaging).
-- Runtime dependencies: `PyQt6` plus `rapidocr` / `onnxruntime` (the default screenshot OCR); the source keeps a PyQt5 compatibility fallback, HTTP uses `urllib`, Win32 calls use `ctypes` (no `pywin32`, no `openai`).
+- Runtime dependencies: `PyQt6` plus `rapidocr>=3.10` / `onnxruntime` (the default screenshot OCR); the source keeps a PyQt5 compatibility fallback, HTTP uses `urllib`, Win32 calls use `ctypes` (no `pywin32`, no `openai`).
+  - Note: this requires the `rapidocr` (`>=3.10`) package (imported as `rapidocr`), **not** the older `rapidocr-onnxruntime` package (`rapidocr_onnxruntime`).
+  - If installing into an existing conda environment that already has `opencv-python`, prefer a clean venv, or install `omegaconf` followed by `pip install --no-deps "rapidocr>=3.10"` to avoid `opencv-python-headless` overwriting `cv2`.
 - An OpenAI-compatible endpoint; DashScope is the default and needs your own key.
 
 ```bat
@@ -69,6 +71,8 @@ Double-click `start.vbs` (no console), or:
 ```bat
 pythonw qt.py
 ```
+
+> **Interpreter note**: `start.vbs` checks `C:\ProgramData\anaconda3\pythonw.exe` first and then falls back to `pythonw.exe` on `PATH` (it does **not** use `.venv`), whereas `start_debug.bat` prefers `.venv\Scripts\python.exe`. Make sure dependencies are installed in the Python environment actually launching `qt.py`, launch via `.venv\Scripts\pythonw.exe qt.py`, or use the portable Release `.exe`.
 
 On first launch without a key, the settings window opens automatically; you can also use the tray icon → Settings:
 
@@ -150,6 +154,11 @@ Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules 
 
 ## Troubleshooting
 
+- **Screenshot translation shows "系统未安装 WinRT OCR 组件：No module named 'winrt'"**: when the default `RapidOCR` engine is unavailable (e.g., `rapidocr>=3.10` is missing in the Python environment running `qt.py`, or only the legacy `rapidocr-onnxruntime` is installed), QuickTranslate falls back to Windows OCR (`winrt`), which raises this error if the `winrt` packages are also missing (the same happens if `shot_ocr_engine` is set to `winrt` without `winrt` installed). Fix:
+  1. Run `pip install -r requirements.txt` in the **exact** Python environment launching `qt.py` (note that `start.vbs` uses `PATH`/conda `pythonw.exe`, not `.venv`);
+  2. **Quit and restart** the running QuickTranslate tray process after installing dependencies;
+  3. Keep Settings → Advanced → OCR engine on `RapidOCR` (default) or `auto` (if you specifically want `Windows OCR`, install `winrt-runtime` / `winrt-Windows.Media.Ocr` etc. plus the Windows OCR language pack);
+  4. Or use the portable Release `QuickTranslate-<ver>-win64.exe`, which bundles all OCR dependencies and models.
 - **"Invalid or unauthorized API key (401)"**: wrong/expired key, or a base URL that does not match the provider.
 - **Timeouts**: the default is 15 s; switch models in settings or check `HTTP_PROXY` / `HTTPS_PROXY`.
 - **Hotkey does nothing**: `Alt+Q` / `Alt+W` may be taken; change them in Advanced settings or edit `hotkey` / `hotkey_selection` in `config.json` (e.g. `ctrl+alt+q`).

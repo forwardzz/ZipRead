@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "QuickTranslate"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SELECTION_HOTKEY_ID = 0x51A8

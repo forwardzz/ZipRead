@@ -417,11 +417,13 @@ def _translate_one_line(cfg, text, direction, domain):
     return " / ".join(lines)
 
 
-def _translate_each_line(cfg, texts, direction, domain):
-    """逐行并发（2 路）降级翻译；任何一行失败返回 None。"""
+def _translate_each_line(cfg, texts, direction, domain, cancel_event=None):
+    """逐行并发（2 路）降级翻译；任何一行失败或被取消返回 None。"""
     from concurrent.futures import ThreadPoolExecutor
 
     def work(item):
+        if cancel_event is not None and cancel_event.is_set():
+            return ""
         try:
             return _translate_one_line(cfg, item, direction, domain)
         except LLMError:
@@ -431,12 +433,15 @@ def _translate_each_line(cfg, texts, direction, domain):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(work, texts))
+    if cancel_event is not None and cancel_event.is_set():
+        return None
     if len(results) != len(texts) or any(not item for item in results):
         return None
     return results
 
 
-def translate_lines(cfg, lines, direction="auto", domain="general", force=False) -> list[str]:
+def translate_lines(cfg, lines, direction="auto", domain="general", force=False,
+                    cancel_event=None) -> list[str]:
     """把多行 OCR 文本翻译成等长译文列表。
 
     - 纯数字 / 纯符号行不请求模型，原样回填；
@@ -483,6 +488,8 @@ def translate_lines(cfg, lines, direction="auto", domain="general", force=False)
     translated = None
     last_content = ""
     for attempt in range(2):
+        if cancel_event is not None and cancel_event.is_set():
+            return result
         last_content = chat(cfg, messages, max_tokens=min(4096, max(256, 64 * len(payload))))
         parsed = _parse_json_array(last_content)
         if parsed is not None and len(parsed) == len(payload):
@@ -497,7 +504,10 @@ def translate_lines(cfg, lines, direction="auto", domain="general", force=False)
             ]
 
     if translated is None:
-        translated = _translate_each_line(cfg, payload, direction, domain)
+        if cancel_event is not None and cancel_event.is_set():
+            return result
+        translated = _translate_each_line(
+            cfg, payload, direction, domain, cancel_event=cancel_event)
         if translated is None:
             raise UnalignedError("译文与原文行数不一致，请重试", text=_unaligned_text(last_content))
 

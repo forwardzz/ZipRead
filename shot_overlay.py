@@ -3,6 +3,7 @@
 
 from qt_compat import (
     ANTIALIASING, QApplication, QColor, QImage, QPainter, QRect, Qt, QWidget, QT6,
+    pyqtSignal,
 )
 
 if QT6:
@@ -31,10 +32,10 @@ class ScreenshotOverlay(QWidget):
     canceled 在 Esc / 右键取消时发出（选区过小只提示，不取消）。
     """
 
-    selected = __import__("qt_compat").pyqtSignal(QRect)
-    canceled = __import__("qt_compat").pyqtSignal()
-    selection_started = __import__("qt_compat").pyqtSignal()
-    original_toggled = __import__("qt_compat").pyqtSignal()
+    selected = pyqtSignal(QRect)
+    canceled = pyqtSignal()
+    selection_started = pyqtSignal()
+    original_toggled = pyqtSignal()
 
     def __init__(self, frozen, parent=None):
         super().__init__(parent)
@@ -98,6 +99,13 @@ class ScreenshotOverlay(QWidget):
         if self._start is None or self._current is None:
             return QRect()
         return QRect(self._start, self._current).normalized()
+
+    def logical_selection_rect(self):
+        """当前选区的全局 Qt 逻辑坐标矩形，用于多屏混合 DPI 下精确贴靠结果卡。"""
+        rect = self._selection_rect()
+        if rect.isNull() or rect.width() <= 0 or rect.height() <= 0:
+            return QRect()
+        return QRect(self.mapToGlobal(rect.topLeft()), rect.size())
 
     def physical_scale(self):
         """冻结图物理像素 / 控件逻辑像素（DPI 200% 时为 2.0）。"""
@@ -169,8 +177,9 @@ class ScreenshotOverlay(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Tab, Qt.Key_Backtab):
-            # 翻译完成且卡片还开着时，Tab 用来在原图和译文之间切换。
-            self.original_toggled.emit()
+            # 长按 Tab 触发的自动连发直接吞掉，避免频繁闪烁切换。
+            if not event.isAutoRepeat():
+                self.original_toggled.emit()
             event.accept()
             return
         if event.key() == Qt.Key_Escape:

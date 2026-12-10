@@ -1,9 +1,20 @@
 # -*- coding: utf-8 -*-
-"""后台线程：翻译、详情、连接测试。"""
+"""后台线程：翻译、详情、截图翻译、连接测试。"""
+
+import copy
+import threading
 
 from qt_compat import QThread, pyqtSignal
 from llm import chat, fetch_detail, translate_text
-from shot_types import ShotError
+from shot_types import ShotCanceledError, ShotError, ShotResult
+
+
+def _snapshot_cfg(cfg):
+    try:
+        return copy.deepcopy(cfg) if cfg is not None else {}
+    except Exception:
+        return dict(cfg or {})
+
 
 # ---------------------------------------------------------------- 后台线程
 
@@ -13,7 +24,7 @@ class TranslateWorker(QThread):
 
     def __init__(self, cfg, text, force=False, domain="general"):
         super().__init__()
-        self.cfg = cfg
+        self.cfg = _snapshot_cfg(cfg)
         self.text = text
         self.force = force
         self.domain = domain
@@ -31,7 +42,7 @@ class DetailWorker(QThread):
 
     def __init__(self, cfg, word):
         super().__init__()
-        self.cfg = cfg
+        self.cfg = _snapshot_cfg(cfg)
         self.word = word
 
     def run(self):
@@ -42,50 +53,69 @@ class DetailWorker(QThread):
             self.fail.emit(str(e))
 
 
-
 # ---------------------------------------------------------------- 截图翻译
 
-def _compose_translations(result, translations):
-    """按段落分组把逐行译文拼成整段文本，段落间空一行。"""
-    if not translations:
-        return ""
-    paragraphs = [p for p in (result.paragraphs or []) if p]
-    if not paragraphs:
-        return "\n".join(translations)
-    chunks = []
-    for para in paragraphs:
-        chunk = "\n".join(translations[i] for i in para if 0 <= i < len(translations))
-        if chunk:
-            chunks.append(chunk)
-    return "\n\n".join(chunks) if chunks else "\n".join(translations)
-
-
 class ShotWorker(QThread):
-    """截图翻译后台线程：image 走完整链路，lines 只重译（不碰 UI）。"""
+    """截图翻译后台线程：有 lines 时只重译（保留原图与段落），否则走完整 OCR + 翻译链路。"""
 
     done = pyqtSignal(object)   # ShotResult
     fail = pyqtSignal(str)
 
     def __init__(self, cfg, image=None, lines=None, direction="", force=False):
         super().__init__()
-        self.cfg = cfg
+        self.cfg = _snapshot_cfg(cfg)
         self.image = image
         self.lines = list(lines or [])
         self.direction = direction
         self.force = force
+        self._paragraphs = None
+        self._engine = ""
+        self._cancel_event = threading.Event()
+
+    def set_source_meta(self, paragraphs=None, engine=""):
+        """附带已有结果的段落分组与 OCR 引擎名，重译时避免重复跑归一化/过滤。"""
+        self._paragraphs = list(paragraphs) if paragraphs is not None else None
+        self._engine = str(engine or "")
+
+    def cancel(self):
+        """标记当前任务已取消，后续分批请求与 UI 信号发送都会跳过。"""
+        self._cancel_event.set()
+
+    def is_canceled(self):
+        return self._cancel_event.is_set()
 
     def _run_translate_only(self):
-        """重译：已有 OCR 行，只调翻译（同样按单批上限分批）。"""
-        from shot_pipeline import build_result, translate_texts
+        """重译：已有 OCR 行，只调翻译（保留原图、段落分组和引擎信息）。"""
+        from shot_pipeline import build_result, compose_text, group_paragraphs, translate_texts
         from qt_compat import QImage
 
         image = self.image if self.image is not None else QImage()
-        result = build_result(image, list(self.lines))
+        if self._paragraphs is not None:
+            lines = list(self.lines)
+            paragraphs = list(self._paragraphs) or group_paragraphs(lines)
+            result = ShotResult(
+                image=image,
+                lines=lines,
+                translations=[],
+                direction=self.direction or "",
+                engine=self._engine or "winrt",
+                paragraphs=paragraphs,
+                translated_text=compose_text(lines, [], paragraphs),
+                aligned=True,
+            )
+        else:
+            result = build_result(image, list(self.lines))
+            if self._engine:
+                result.engine = self._engine
+
         texts = [line.text for line in result.lines]
         direction = self.direction or result.direction or "auto"
         try:
             translations = translate_texts(
-                self.cfg, texts, direction=direction, force=self.force)
+                self.cfg, texts, direction=direction, force=self.force,
+                cancel_event=self._cancel_event)
+        except ShotCanceledError:
+            raise
         except Exception as err:
             result.translations = []
             result.translated_text = getattr(err, "text", "") or result.original_text()
@@ -96,7 +126,7 @@ class ShotWorker(QThread):
         if direction != "auto":
             result.direction = direction
         result.aligned = len(translations) == len(texts)
-        result.translated_text = _compose_translations(result, result.translations)
+        result.translated_text = compose_text(result.lines, result.translations, result.paragraphs)
         return result
 
     def _ocr_only_result(self):
@@ -109,6 +139,8 @@ class ShotWorker(QThread):
 
     def _emit_error(self, err):
         """有 OCR 结果就交给卡片（可重译），没有才退回一次性错误提示。"""
+        if self.is_canceled():
+            return
         partial = getattr(err, "result", None)
         if partial is not None:
             try:
@@ -121,11 +153,29 @@ class ShotWorker(QThread):
 
     def run(self):
         try:
+            if self.is_canceled():
+                return
+            if self.lines:
+                result = self._run_translate_only()
+                if not self.is_canceled():
+                    self.done.emit(result)
+                return
+
             if self.image is not None:
                 from shot_pipeline import run_shot
                 try:
-                    result = run_shot(self.image, self.cfg, force=self.force)
+                    try:
+                        result = run_shot(
+                            self.image, self.cfg, force=self.force,
+                            cancel_event=self._cancel_event)
+                    except TypeError:
+                        # 兼容测试里 monkeypatch 成 3 参数签名的 fake_run_shot
+                        result = run_shot(self.image, self.cfg, force=self.force)
+                except ShotCanceledError:
+                    return
                 except Exception as err:
+                    if self.is_canceled():
+                        return
                     partial = getattr(err, "result", None)
                     if partial is not None:
                         self._emit_error(err)
@@ -137,17 +187,22 @@ class ShotWorker(QThread):
                     try:
                         result = self._ocr_only_result()
                     except Exception:
-                        self.fail.emit(str(err))
+                        if not self.is_canceled():
+                            self.fail.emit(str(err))
                         return
                     try:
                         result.error = str(err)
                     except Exception:
                         pass
-                self.done.emit(result)
+                if not self.is_canceled():
+                    self.done.emit(result)
                 return
 
             result = self._run_translate_only()
-            self.done.emit(result)
+            if not self.is_canceled():
+                self.done.emit(result)
+        except ShotCanceledError:
+            return
         except Exception as err:
             self._emit_error(err)
 
@@ -158,7 +213,7 @@ class TestWorker(QThread):
 
     def __init__(self, cfg):
         super().__init__()
-        self.cfg = cfg
+        self.cfg = _snapshot_cfg(cfg)
 
     def run(self):
         try:

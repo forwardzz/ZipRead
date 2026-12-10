@@ -285,14 +285,13 @@ def _engine_for(lang):
 
 
 def _png_bytes(image):
-    buffer = QBuffer()
-    buffer.open(_OPEN_WRITE)
+    import screenshot_capture
+    from shot_types import ShotError
+
     try:
-        if not image.save(buffer, "PNG"):
-            raise OcrError("OCR 预处理图像编码失败")
-        return bytes(buffer.data())
-    finally:
-        buffer.close()
+        return screenshot_capture.image_to_png_bytes(image)
+    except ShotError as e:
+        raise OcrError("OCR 预处理图像编码失败：%s" % e)
 
 
 async def _recognize_async(png, lang):

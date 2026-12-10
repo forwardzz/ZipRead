@@ -4,7 +4,7 @@
 坐标与文本规则见 docs/截图翻译实现任务书.md 第 3 节：
 - 汉字之间因 OCR 产生的空格必须去掉；
 - 行尾连字符与下一行小写字母开头的单词合并；
-- 过滤空行、重复行、低信息量行，纯数字/符号行保留；
+- 过滤空行、空间重叠的重复行、低信息量行，保留表格中不同位置的相同单元格与纯数字/符号行；
 - 段落按行框中位高度 1.6 倍的行间距切分；
 - 单批最多 60 行 / 4000 字，超出自动分批翻译；单次选区硬上限 240 行 / 16000 字。
 """
@@ -14,13 +14,19 @@ import re
 import llm
 import ocr_engine
 from qt_compat import QImage
-from shot_types import NoTextError, OcrLine, RegionTooLargeError, ShotError, ShotResult
+from shot_layout import join_fragment as _join_fragment
+from shot_layout import median as _median
+from shot_layout import rect_overlap_ratio
+from shot_types import (
+    NoTextError, OcrLine, RegionTooLargeError, ShotCanceledError, ShotError, ShotResult,
+)
 
 MAX_LINES = 60
 MAX_CHARS = 4000
 MAX_TOTAL_LINES = MAX_LINES * 4
 MAX_TOTAL_CHARS = MAX_CHARS * 4
 GAP_RATIO = 1.6
+DUPLICATE_OVERLAP_RATIO = 0.4
 
 _CJK_RANGES = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 _CJK_RE = re.compile("[%s]" % _CJK_RANGES)
@@ -80,18 +86,6 @@ def normalize_lines(lines: list[OcrLine]) -> list[OcrLine]:
 
 def _is_single_cjk(text):
     return len(text or "") == 1 and has_cjk(text)
-
-
-def _join_fragment(left, right):
-    """把 OCR 在同一行拆开的片段拼回去；中文/标点边界不硬塞空格。"""
-    if not left:
-        return right
-    if not right:
-        return left
-    if (left[-1] in "([{/-.:" or right[0] in ".,)]}%:/-"
-            or has_cjk(left[-1]) or has_cjk(right[0])):
-        return left + right
-    return left + " " + right
 
 
 def _merge_pair(first, second, median_height):
@@ -178,34 +172,37 @@ def _is_noise(text):
     return False
 
 
+def _is_spatial_duplicate(rect, seen_rects):
+    """仅当两行在空间上明显重叠时才视为重复识别，避免误删表格中不同行的相同单元格。"""
+    for prev in seen_rects:
+        if rect.isEmpty() and prev.isEmpty():
+            if rect == prev:
+                return True
+            continue
+        if rect_overlap_ratio(rect, prev) >= DUPLICATE_OVERLAP_RATIO:
+            return True
+    return False
+
+
 def filter_lines(lines: list[OcrLine]) -> list[OcrLine]:
-    """去空、去重（忽略空白与大小写）、去低信息量行；保持原顺序。"""
+    """去空、去空间重叠重复行（忽略空白与大小写）、去低信息量行；保持原顺序。"""
     kept = []
-    seen = set()
+    seen_rects = {}
     for line in lines or []:
         text = normalize_line_text(getattr(line, "text", ""))
         if not text:
             continue
-        key = "".join(text.split()).casefold()
-        if key in seen:
-            continue
         if _is_noise(text):
             continue
-        seen.add(key)
+        key = "".join(text.split()).casefold()
+        rects = seen_rects.get(key)
+        if rects and _is_spatial_duplicate(line.rect, rects):
+            continue
+        seen_rects.setdefault(key, []).append(line.rect)
         kept.append(line if line.text == text else
                     OcrLine(text=text, rect=line.rect, height=line.height or line.rect.height(),
                             confidence=line.confidence))
     return kept
-
-
-def _median(values):
-    ordered = sorted(values)
-    if not ordered:
-        return 0.0
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return float(ordered[middle])
-    return (ordered[middle - 1] + ordered[middle]) / 2.0
 
 
 def group_paragraphs(lines: list[OcrLine], gap_ratio: float = GAP_RATIO) -> list[list[int]]:
@@ -227,14 +224,26 @@ def group_paragraphs(lines: list[OcrLine], gap_ratio: float = GAP_RATIO) -> list
     return paragraphs
 
 
-def _compose_text(lines, translations, paragraphs):
+def compose_text(lines, translations, paragraphs):
+    """按段落分组把逐行译文（缺译文时回退原文）拼成整段文本，段落间空一行。"""
     def pick(index):
         if translations and index < len(translations) and translations[index]:
             return translations[index]
-        return lines[index].text
+        return lines[index].text if index < len(lines) else ""
 
-    groups = paragraphs or ([list(range(len(lines)))] if lines else [])
-    return "\n\n".join("\n".join(pick(index) for index in group) for group in groups)
+    groups = [p for p in (paragraphs or []) if p]
+    if not groups:
+        count = len(lines) if lines else len(translations or [])
+        groups = [list(range(count))] if count else []
+    chunks = []
+    for group in groups:
+        chunk = "\n".join(pick(index) for index in group if pick(index))
+        if chunk:
+            chunks.append(chunk)
+    return "\n\n".join(chunks)
+
+
+_compose_text = compose_text
 
 
 def _detect_direction(text):
@@ -268,7 +277,7 @@ def build_result(image: QImage, lines: list[OcrLine], engine: str = "winrt") -> 
         direction=_detect_direction(text),
         engine=engine,
         paragraphs=paragraphs,
-        translated_text=_compose_text(filtered, [], paragraphs),
+        translated_text=compose_text(filtered, [], paragraphs),
         aligned=True,
     )
     return result
@@ -303,7 +312,13 @@ def _chunk_ranges(texts, max_lines, max_chars):
     return chunks
 
 
-def translate_texts(cfg, texts, direction="auto", force=False, max_lines=None):
+def _check_canceled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise ShotCanceledError("截图翻译已取消")
+
+
+def translate_texts(cfg, texts, direction="auto", force=False, max_lines=None,
+                    cancel_event=None):
     """分批翻译并合并结果，保持输出与输入等长。
 
     shot_max_lines 是单批上限，不是选区硬上限；超过时按行切片，
@@ -316,9 +331,13 @@ def translate_texts(cfg, texts, direction="auto", force=False, max_lines=None):
     batch_lines = min(batch_lines, MAX_TOTAL_LINES)
     translations = []
     for start, end in _chunk_ranges(texts, batch_lines, MAX_CHARS):
+        _check_canceled(cancel_event)
         batch = texts[start:end]
-        part = llm.translate_lines(
-            cfg, batch, direction=direction, force=force)
+        kwargs = {"direction": direction, "force": force}
+        if cancel_event is not None:
+            kwargs["cancel_event"] = cancel_event
+        part = llm.translate_lines(cfg, batch, **kwargs)
+        _check_canceled(cancel_event)
         if len(part) != len(batch):
             raise llm.UnalignedError(
                 "译文与原文行数不一致，请重试", text="\n".join(part))
@@ -326,15 +345,31 @@ def translate_texts(cfg, texts, direction="auto", force=False, max_lines=None):
     return translations
 
 
-def run_shot(image: QImage, cfg: dict, force: bool = False) -> ShotResult:
+def _is_nearly_black(image):
+    try:
+        import screenshot_capture
+        return screenshot_capture.average_luma(image) < 3.0
+    except Exception:
+        return False
+
+
+def run_shot(image: QImage, cfg: dict, force: bool = False,
+             cancel_event=None) -> ShotResult:
     """OCR + 组装 + 分批翻译。错误保留 result 并挂在异常的 .result 上抛出。"""
     if image is None or image.isNull():
         raise ShotError("截图图像为空")
+    _check_canceled(cancel_event)
     cfg = cfg or {}
     raw_lines, engine = ocr_engine.recognize(image, cfg)
+    _check_canceled(cancel_event)
     result = build_result(image, raw_lines, engine=engine)
     if not result.lines:
-        err = NoTextError("未识别到文字，请重新框选")
+        msg = (
+            "选区画面全黑（可能受防截屏保护），请换个窗口或重新框选"
+            if _is_nearly_black(image)
+            else "未识别到文字，请重新框选"
+        )
+        err = NoTextError(msg)
         err.result = result
         raise err
     total_lines = len(result.lines)
@@ -351,7 +386,9 @@ def run_shot(image: QImage, cfg: dict, force: bool = False) -> ShotResult:
     try:
         translations = translate_texts(
             cfg, texts, direction=result.direction, force=force,
-            max_lines=_max_batch_lines(cfg))
+            max_lines=_max_batch_lines(cfg), cancel_event=cancel_event)
+    except ShotCanceledError:
+        raise
     except llm.UnalignedError as e:
         result.translations = []
         result.translated_text = getattr(e, "text", "") or ""
@@ -366,6 +403,6 @@ def run_shot(image: QImage, cfg: dict, force: bool = False) -> ShotResult:
         raise
 
     result.translations = list(translations)
-    result.translated_text = _compose_text(result.lines, result.translations, result.paragraphs)
+    result.translated_text = compose_text(result.lines, result.translations, result.paragraphs)
     result.aligned = len(result.translations) == len(result.lines)
     return result

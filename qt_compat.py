@@ -3,7 +3,7 @@
 
 try:  # Qt 6 / PyQt6：v2.0 主线
     from PyQt6.QtCore import (
-        Qt as _Qt, QPoint, QRect, QRectF, QTimer, QThread, pyqtSignal,
+        Qt as _Qt, QObject, QPoint, QRect, QRectF, QTimer, QThread, pyqtSignal,
         QAbstractNativeEventFilter, QEvent, QSize, QMimeData, QByteArray,
     )
     from PyQt6.QtNetwork import QLocalServer, QLocalSocket
@@ -21,7 +21,7 @@ try:  # Qt 6 / PyQt6：v2.0 主线
     QT6 = True
 except ImportError:  # Qt 5 / PyQt5：兼容旧环境
     from PyQt5.QtCore import (
-        Qt as _Qt, QPoint, QRect, QRectF, QTimer, QThread, pyqtSignal,
+        Qt as _Qt, QObject, QPoint, QRect, QRectF, QTimer, QThread, pyqtSignal,
         QAbstractNativeEventFilter, QEvent, QSize, QMimeData, QByteArray,
     )
     from PyQt5.QtNetwork import QLocalServer, QLocalSocket

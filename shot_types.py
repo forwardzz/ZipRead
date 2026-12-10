@@ -2,7 +2,8 @@
 """截图翻译共享数据类型与错误。
 
 本模块只放数据结构和异常，不放业务逻辑，供 screenshot_capture / ocr_winrt /
-shot_pipeline / shot_overlay / shot_window / workers 共同引用，避免循环导入。
+shot_pipeline / shot_overlay / shot_window / shot_controller / workers 共同引用，
+避免循环导入。
 """
 
 from dataclasses import dataclass, field
@@ -12,6 +13,10 @@ from qt_compat import QImage, QRect
 
 class ShotError(Exception):
     """截图翻译可预期错误：message 直接展示给用户。"""
+
+
+class ShotCanceledError(ShotError):
+    """截图翻译在执行过程中被用户取消或被新选区取代。"""
 
 
 class OcrError(ShotError):

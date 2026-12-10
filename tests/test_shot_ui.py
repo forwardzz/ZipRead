@@ -212,7 +212,7 @@ def test_card_place_near_matches_selection_size_when_no_side(qapp):
 
 
 def test_toolbar_sits_outside_content_with_transparent_border(qapp):
-    """按钮在内容框外侧，工具条本身透明、只留强调色边框。"""
+    """按钮在内容框外侧，工具条具备高对比度主题底色与边框，清晰可见且防点击穿透。"""
     card = ShotCard(make_result(translation="你好"), {}, dark=True)
     screen = _FixedScreen(QRect(0, 0, 1440, 900))
     card._screen_for = lambda anchor: screen
@@ -226,13 +226,14 @@ def test_toolbar_sits_outside_content_with_transparent_border(qapp):
     assert not toolbar.geometry().intersects(card.geometry())
     assert toolbar.testAttribute(Qt.WA_TranslucentBackground)
     sheet = toolbar.styleSheet()
-    assert "background: transparent" in sheet
     assert "border: 1px solid" in sheet
-    # 顶层半透明窗口在部分平台上不画 QSS 边框，paintEvent 必须自己描边。
+    # paintEvent 必须绘制高不透明度底色与边框，既清晰可见又避免透明区点击穿透。
     image = toolbar.grab().toImage()
     mid = image.height() // 2
     edge = [image.pixelColor(x, mid).alpha() for x in (0, 1, 2)]
+    center_alpha = image.pixelColor(image.width() // 2, mid).alpha()
     assert max(edge) > 0
+    assert center_alpha >= 200
     card.deleteLater()
 
 def test_card_place_near_keeps_selection_size_when_side_available(qapp):

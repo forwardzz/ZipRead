@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """截图翻译结果卡片：贴选区显示、可复制 / 重译 / 关闭。"""
 
-import html
 import math
 
 from qt_compat import (
@@ -9,6 +8,9 @@ from qt_compat import (
     QFontMetrics, QFrame, QHBoxLayout, QImage, QLabel, QPainter, QPushButton,
     QRect, QRectF, QScrollArea, QStackedWidget, QTextBrowser, QVBoxLayout,
     QWidget, Qt, pyqtSignal,
+)
+from shot_layout import (
+    build_table, median as _median, rect_overlap_ratio as _rect_overlap_ratio, table_html,
 )
 from shot_types import ShotResult
 from theme import resolve_dark, theme_colors
@@ -18,251 +20,6 @@ MAX_WIDTH = 720
 MIN_HEIGHT = 140
 GAP = 12
 EDGE_MARGIN = 8
-
-
-def _is_cjk(ch):
-    return "\u3400" <= ch <= "\u9fff"
-
-
-def _join_fragment(left, right):
-    """把 OCR 在同一行拆开的片段拼回去，中英文都不硬塞空格。"""
-    if not left:
-        return right
-    if not right:
-        return left
-    if (left[-1] in "([{/-.:" or right[0] in ".,)]}%:/-"
-            or _is_cjk(left[-1]) or _is_cjk(right[0])):
-        return left + right
-    return left + " " + right
-
-
-def _median(values):
-    ordered = sorted(values)
-    if not ordered:
-        return 0.0
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return float(ordered[middle])
-    return (ordered[middle - 1] + ordered[middle]) / 2.0
-
-
-def _rect_overlap_ratio(first, second):
-    """两个 QRectF 的交集占较小面积的比例；无交集返回 0。"""
-    inter = first.intersected(second)
-    if inter.isEmpty():
-        return 0.0
-    smallest = min(first.width() * first.height(), second.width() * second.height())
-    if smallest <= 0:
-        return 0.0
-    return (inter.width() * inter.height()) / smallest
-
-
-def _group_table_rows(lines):
-    """按 y 中心把 OCR 行聚成表格行；同一行的片段顺序按 x 排。"""
-    indexed = sorted(enumerate(lines),
-                     key=lambda pair: (pair[1].rect.center().y(),
-                                       pair[1].rect.x()))
-    heights = [max(1, line.rect.height() or line.height) for line in lines]
-    tolerance = max(6.0, _median(heights) * 0.6)
-    rows = []
-    for index, line in indexed:
-        center = float(line.rect.center().y())
-        if rows and abs(center - rows[-1]["center"]) <= tolerance:
-            row = rows[-1]
-            row["items"].append((index, line))
-            row["center"] = sum(float(item[1].rect.center().y())
-                                for item in row["items"]) / len(row["items"])
-        else:
-            rows.append({"center": center, "items": [(index, line)]})
-    return [row["items"] for row in rows]
-
-
-def _merge_row_cells(items, gap):
-    """同一行里水平间距很小的 OCR 片段合并成一个单元格。"""
-    cells = []
-    for index, line in sorted(items, key=lambda pair: pair[1].rect.x()):
-        rect = line.rect
-        if cells and rect.left() - cells[-1]["right"] <= gap:
-            cell = cells[-1]
-            cell["indices"].append(index)
-            cell["text"] = _join_fragment(cell["text"], line.text)
-            cell["right"] = max(cell["right"], rect.right())
-            continue
-        cells.append({
-            "indices": [index],
-            "text": line.text,
-            "left": float(rect.left()),
-            "right": float(rect.right()),
-        })
-    return cells
-
-
-def build_table(lines, translations=None, image_width=0):
-    """把 OCR 行还原成行列网格；不像表格时返回 None。
-
-    判定要求至少 2 行、2 列，且至少 2 行包含 2 个以上单元格。列按单元格
-    左边界聚类，保留至少出现在 2 行里的列。返回的 rows 是二维单元格数组，
-    每格包含 original / translated 文本，plain 是供复制的制表符文本。
-    """
-    lines = list(lines or [])
-    if len(lines) < 4:
-        return None
-    translations = list(translations or [])
-    heights = [max(1, line.rect.height() or line.height) for line in lines]
-    median_h = _median(heights) or 16.0
-    rows = _group_table_rows(lines)
-    if len(rows) < 2:
-        return None
-    gap = max(10.0, median_h * 1.2)
-    cells_by_row = [_merge_row_cells(items, gap) for items in rows]
-
-    points = sorted(cell["left"] for row in cells_by_row for cell in row)
-    col_tol = max(18.0, median_h * 1.6)
-    clusters = []
-    for x in points:
-        if clusters and x - clusters[-1]["anchor"] <= col_tol:
-            cluster = clusters[-1]
-            cluster["xs"].append(x)
-            cluster["anchor"] = sum(cluster["xs"]) / len(cluster["xs"])
-        else:
-            clusters.append({"xs": [x], "anchor": float(x)})
-    # OCR 有时把同一格里的 .docx 等尾部拆成独立片段（x 只差几十像素），
-    # 当列数明显多于 3 时，把间距远小于中位列间距的相邻簇并回同一列。
-    if len(clusters) > 3:
-        gaps = [right["anchor"] - left["anchor"]
-                for left, right in zip(clusters, clusters[1:])]
-        median_gap = _median(gaps) or 0.0
-        merge_gap = max(col_tol * 2.0, median_gap * 0.35)
-        merged = [clusters[0]]
-        for cluster in clusters[1:]:
-            if cluster["anchor"] - merged[-1]["anchor"] <= merge_gap:
-                merged[-1]["xs"].extend(cluster["xs"])
-                merged[-1]["anchor"] = sum(merged[-1]["xs"]) / len(merged[-1]["xs"])
-            else:
-                merged.append(cluster)
-        clusters = merged
-    if not 2 <= len(clusters) <= 10:
-        return None
-
-    # 每个簇必须至少在 2 行里出现，避免把偶然的缩进当成列。
-    used = []
-    for cluster in clusters:
-        rows_used = set()
-        for row_index, row in enumerate(cells_by_row):
-            if any(abs(cell["left"] - cluster["anchor"]) <= col_tol * 2.0
-                   for cell in row):
-                rows_used.add(row_index)
-        used.append(len(rows_used))
-    if sum(1 for count in used if count >= 2) < 2:
-        return None
-
-    anchors = [cluster["anchor"] for cluster in clusters]
-    matrix = [[None] * len(anchors) for _ in cells_by_row]
-    skipped = 0
-    for row_index, row in enumerate(cells_by_row):
-        for cell in row:
-            column = min(range(len(anchors)),
-                         key=lambda i: abs(cell["left"] - anchors[i]))
-            if abs(cell["left"] - anchors[column]) > col_tol * 2.5:
-                skipped += 1
-                continue
-            existing = matrix[row_index][column]
-            if existing is None:
-                matrix[row_index][column] = cell
-            else:
-                existing["indices"].extend(cell["indices"])
-                existing["text"] = _join_fragment(existing["text"], cell["text"])
-                existing["right"] = max(existing["right"], cell["right"])
-    if skipped > max(1, len(lines) // 5):
-        return None
-
-    populated_rows = [row for row in matrix if sum(1 for cell in row if cell)]
-    if len(populated_rows) < 2 or sum(1 for row in populated_rows
-                                        if sum(1 for cell in row if cell) >= 2) < 2:
-        return None
-
-    def cell_text(cell, translated):
-        if cell is None:
-            return ""
-        if translated and translations:
-            parts = [translations[i] for i in cell["indices"]
-                     if 0 <= i < len(translations) and translations[i]]
-            if parts:
-                return " ".join(parts)
-        return cell["text"]
-
-    translated_rows = []
-    plain_rows = []
-    for row in matrix:
-        translated_cells = []
-        plain_cells = []
-        for cell in row:
-            original = cell["text"] if cell else ""
-            translated = cell_text(cell, True)
-            translated_cells.append({
-                "original": original,
-                "translated": translated,
-            })
-            plain_cells.append(translated or original)
-        translated_rows.append(translated_cells)
-        plain_rows.append("\t".join(plain_cells))
-
-    max_right = max((cell["right"] for row in cells_by_row for cell in row),
-                    default=float(image_width or 1))
-    right_bound = float(image_width or 0) or max_right or 1.0
-    bounds = [max(0.0, anchors[0] - col_tol)]
-    for left, right in zip(anchors, anchors[1:]):
-        bounds.append((left + right) / 2.0)
-    bounds.append(max(right_bound, anchors[-1] + 1.0))
-    widths = []
-    for index in range(len(anchors)):
-        width = max(5.0, bounds[index + 1] - bounds[index])
-        widths.append(max(5, int(round(width / (bounds[-1] - bounds[0] or 1.0) * 100))))
-    return {
-        "rows": translated_rows,
-        "col_count": len(anchors),
-        "row_count": len(translated_rows),
-        "plain": "\n".join(plain_rows),
-        "widths": widths,
-    }
-
-
-def table_html(table, dark=False):
-    """把 build_table 的结果渲染成列宽对齐的 HTML 表格。"""
-    colors = theme_colors(bool(dark))
-    border = colors.get("border", "#d0d0d0")
-    text = colors.get("text", "#222222")
-    subtext = colors.get("subtext", "#888888")
-    parts = ['<table width="100%" cellspacing="0" cellpadding="0" '
-             'style="border-collapse:collapse;">']
-    widths = table.get("widths") or []
-    for row_index, row in enumerate(table.get("rows") or []):
-        parts.append("<tr>")
-        for column, cell in enumerate(row):
-            width = widths[column] if column < len(widths) else 0
-            original = html.escape(str(cell.get("original") or ""), quote=False)
-            translated = html.escape(str(cell.get("translated") or ""), quote=False)
-            parts.append(
-                '<td width="%d%%" style="border:1px solid %s; '
-                'vertical-align:top; padding:3px 5px;">' % (width, border))
-            if translated and translated != original:
-                weight = "font-weight:600;" if row_index == 0 else ""
-                parts.append('<div style="%scolor:%s; font-size:12px; '
-                             'line-height:120%%;">%s</div>'
-                             % (weight, text, translated or "&nbsp;"))
-                if original:
-                    parts.append(
-                        '<div style="color:%s; font-size:9px; line-height:115%%; '
-                        'margin-top:1px;">%s</div>'
-                        % (subtext, original))
-            else:
-                parts.append('<div style="color:%s; font-size:12px; '
-                             'line-height:120%%;">%s</div>'
-                             % (text, translated or original or "&nbsp;"))
-            parts.append("</td>")
-        parts.append("</tr>")
-    parts.append("</table>")
-    return "".join(parts)
 
 
 class ShotPreview(QWidget):
@@ -445,7 +202,7 @@ def _direction_label(direction, lines=None):
 
 
 class ShotToolbar(QWidget):
-    """结果卡外侧工具条：无填充背景，只保留一圈强调色边框。"""
+    """结果卡外侧工具条：高对比度主题底色与圆角边框，清晰可见且防点击穿透。"""
 
     def __init__(self, card):
         super().__init__(card)
@@ -499,28 +256,34 @@ class ShotToolbar(QWidget):
         self._apply_style()
 
     def paintEvent(self, event):
-        # 顶层半透明工具窗在部分 Qt 版本/平台上不画样式表边框，
-        # 这里直接描一圈强调色，保证“只描边、不填底”的效果稳定。
+        # 使用高不透明度主题底色 + 清晰边框，既保证在复杂亮/暗桌面下清晰可见，
+        # 也避免 Windows 分层透明窗的 alpha=0 区域发生点击穿透误触底层遮罩。
         painter = QPainter(self)
         painter.setRenderHint(ANTIALIASING, True)
-        accent = QColor(theme_colors(self.card._dark).get("accent", "#4A9EFF"))
-        painter.setPen(accent)
-        painter.setBrush(Qt.NoBrush)
+        t = theme_colors(self.card._dark)
+        bg = QColor(t.get("window_bg", "#202020" if self.card._dark else "#FFFFFF"))
+        bg.setAlpha(242)
+        border = QColor(t.get("border", "#4A4A4A" if self.card._dark else "#D0D0D0"))
+        painter.setPen(border)
+        painter.setBrush(bg)
         painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 7, 7)
 
     def _apply_style(self):
         t = theme_colors(self.card._dark)
         self.setStyleSheet("""
-            #shotToolbar { background: transparent; border: 1px solid %(accent)s;
+            #shotToolbar { background: %(window_bg)s; border: 1px solid %(border)s;
                            border-radius: 7px; }
-            #shotToolbar QLabel#shotTitle { color: %(subtext)s; font-size: 11px; }
+            #shotToolbar QLabel#shotTitle { color: %(text)s; font-size: 11px;
+                                            font-weight: 600; }
             #shotToolbar QLabel#shotStatus { color: %(danger)s; font-size: 11px; }
             #shotToolbar QPushButton { background: transparent; border: none;
-                                       color: %(subtext)s; font-size: 11px;
-                                       padding: 0 3px; }
-            #shotToolbar QPushButton:hover { color: %(text)s; }
-            #shotToolbar QPushButton#shotRetry { color: %(accent)s; }
-            #shotToolbar QPushButton:disabled { color: %(border)s; }
+                                       border-radius: 4px; color: %(text)s;
+                                       font-size: 11px; padding: 0 6px; }
+            #shotToolbar QPushButton:hover { background: %(hover)s;
+                                             color: %(text)s; }
+            #shotToolbar QPushButton#shotRetry { color: %(accent)s;
+                                                 font-weight: 600; }
+            #shotToolbar QPushButton:disabled { color: %(subtext)s; }
         """ % t)
         self.update()
 
@@ -532,6 +295,8 @@ class ShotToolbar(QWidget):
             EDGE_MARGIN, EDGE_MARGIN, -EDGE_MARGIN, -EDGE_MARGIN)
         if avail.width() <= 0 or avail.height() <= 0:
             avail = screen.availableGeometry()
+        if self.layout() is not None:
+            self.layout().activate()
         self.adjustSize()
         width = max(content_rect.width(), self.sizeHint().width())
         height = self.sizeHint().height()
@@ -685,11 +450,11 @@ class ShotCard(QWidget):
         except Exception:
             return False
         translations = list(getattr(result, "translations", None) or [])
-        for index, line in enumerate(result.lines):
-            if index < len(translations):
-                value = str(translations[index] or "").strip()
-                if value and value != line.text:
-                    return True
+        if not translations:
+            return False
+        for index, _line in enumerate(result.lines):
+            if index < len(translations) and str(translations[index] or "").strip():
+                return True
         return False
 
     def _overlay_active(self):
@@ -738,26 +503,27 @@ class ShotCard(QWidget):
         if self._placed:
             self._sync_toolbar()
 
-    def show_loading(self, message="正在识别新选区…"):
-        """新选区等待 OCR/翻译时，先把旧结果换成明确的等待态。"""
+    def show_loading(self, message="正在识别新选区…", keep_size=False):
+        """新选区等待 OCR/翻译或重译时，先把旧结果换成明确的等待态。"""
         if not self._loading:
             # 记住用户上一轮的查看方式；错误卡没有可对照的原图，按默认
             # 的原图模式恢复。
             self._view_mode_before_loading = (
                 self._view_mode if self._preview_available() else "overlay")
         self._loading = True
-        self._view_mode = "text"
-        self._table = None
-        self._copy_text = ""
-        self.body.clear()
-        self.preview.set_result(None, self._dark)
-        self.preview.set_show_original(False)
-        self.stack.setCurrentWidget(self.body)
+        if not keep_size:
+            self._view_mode = "text"
+            self._table = None
+            self._copy_text = ""
+            self.body.clear()
+            self.preview.set_result(None, self._dark)
+            self.preview.set_show_original(False)
+            self.stack.setCurrentWidget(self.body)
         self.status_label.setText(str(message or "正在识别新选区…"))
         self.status_label.show()
         for button in (self.copy_btn, self.retry_btn, self.view_btn, self.dir_btn):
             button.setEnabled(False)
-        if self._placed:
+        if self._placed and not keep_size:
             # 旧卡片可能正好是整页结果；先收成紧凑等待卡，等新结果到了
             # 再按选区原尺寸铺开。
             self._refit_height()
@@ -808,8 +574,12 @@ class ShotCard(QWidget):
             self.status_label.setText(err or "未识别到文字")
             self.status_label.show()
             self.retry_btn.setEnabled(False)
+        elif err:
+            self.status_label.setText(err)
+            self.status_label.show()
+            self.retry_btn.setEnabled(True)
         elif result is not None and not result.has_translation():
-            self.status_label.setText(err or "翻译失败，点「重译」再试")
+            self.status_label.setText("翻译失败，点「重译」再试")
             self.status_label.show()
             self.retry_btn.setEnabled(True)
         else:
@@ -1054,7 +824,8 @@ class ShotCard(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Tab, Qt.Key_Backtab):
-            self.toggle_original()
+            if not event.isAutoRepeat():
+                self.toggle_original()
             event.accept()
             return
         if event.key() == Qt.Key_Escape:
@@ -1070,7 +841,8 @@ class ShotCard(QWidget):
     def eventFilter(self, obj, event):
         if obj is self.body and event.type() == EVENT_KEY_PRESS:
             if event.key() in (Qt.Key_Tab, Qt.Key_Backtab):
-                self.toggle_original()
+                if not event.isAutoRepeat():
+                    self.toggle_original()
                 event.accept()
                 return True
         return super().eventFilter(obj, event)

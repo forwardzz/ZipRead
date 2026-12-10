@@ -12,7 +12,7 @@
 import asyncio
 import threading
 
-from qt_compat import QColor, QImage, QPainter, QRect
+from qt_compat import QColor, QImage, QPainter, QRect, Qt
 
 from shot_types import OcrError, OcrLine, OcrUnavailableError
 
@@ -119,8 +119,14 @@ def _autocontrast(image):
     data = _image_bytes(image)
     if not data:
         return image
-    step = max(1, len(data) // 200000)
-    sample = data[::step]
+    width, height = image.width(), image.height()
+    stride = image.bytesPerLine()
+    if stride > width and height > 0:
+        valid = b"".join(data[r * stride:r * stride + width] for r in range(height))
+    else:
+        valid = data
+    step = max(1, len(valid) // 200000)
+    sample = valid[::step]
     hist = [0] * 256
     for value in sample:
         hist[value] += 1
@@ -166,7 +172,7 @@ def _preprocess_base(image, upscale_small):
         factor = float(MAX_DIM) / max(width, height)
         new_w = max(1, int(round(width * factor)))
         new_h = max(1, int(round(height * factor)))
-        img = img.scaled(new_w, new_h)
+        img = img.scaled(new_w, new_h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         sx = new_w / float(width)
         sy = new_h / float(height)
 
@@ -176,7 +182,10 @@ def _preprocess_base(image, upscale_small):
         img = _pad_white(img)
 
     if upscale_small and _is_small(width, height):
-        img = img.scaled(img.width() * 2, img.height() * 2)
+        img = img.scaled(
+            img.width() * 2, img.height() * 2,
+            Qt.IgnoreAspectRatio, Qt.SmoothTransformation,
+        )
         sx *= 2.0
         sy *= 2.0
         pad *= 2
@@ -188,8 +197,11 @@ def _preprocess_base(image, upscale_small):
 
 def _scale_extra(image, meta, factor):
     pad, sx, sy = meta
-    scaled = image.scaled(max(1, int(round(image.width() * factor))),
-                          max(1, int(round(image.height() * factor))))
+    scaled = image.scaled(
+        max(1, int(round(image.width() * factor))),
+        max(1, int(round(image.height() * factor))),
+        Qt.IgnoreAspectRatio, Qt.SmoothTransformation,
+    )
     return scaled, (pad * factor, sx * factor, sy * factor)
 
 
@@ -230,8 +242,12 @@ def _tile_rects(width, height):
     return rects
 
 
+def _norm_text(s):
+    return "".join((s or "").split()).casefold()
+
+
 def _same_text(a, b):
-    return "".join((a or "").split()).casefold() == "".join((b or "").split()).casefold()
+    return _norm_text(a) == _norm_text(b)
 
 
 def _overlap(a, b):
@@ -252,12 +268,22 @@ def _overlap(a, b):
 def _dedupe(lines):
     kept = []
     for line in lines:
+        t_new = _norm_text(line.text)
         duplicate = False
-        for prev in kept:
-            if _same_text(line.text, prev.text) and _overlap(line.rect, prev.rect):
+        replaced = False
+        for idx, prev in enumerate(kept):
+            if not _overlap(line.rect, prev.rect):
+                continue
+            t_old = _norm_text(prev.text)
+            if t_new == t_old:
                 duplicate = True
                 break
-        if not duplicate:
+            if t_new and t_old and (t_new in t_old or t_old in t_new):
+                if len(t_new) > len(t_old):
+                    kept[idx] = line
+                replaced = True
+                break
+        if not duplicate and not replaced:
             kept.append(line)
     return kept
 
@@ -406,7 +432,11 @@ def recognize(image: QImage, lang: str = "auto", upscale_small: bool = True) -> 
 
     requested = (lang or "auto").strip()
     if requested == "auto":
-        primary = "zh-Hans-CN" if "zh-Hans-CN" in languages else languages[0]
+        primary = languages[0]
+        for tag in ("zh-Hans-CN", "zh-Hans", "zh-CN", "zh-Hant-TW", "en-US"):
+            if tag in languages:
+                primary = tag
+                break
     else:
         if requested not in languages:
             raise OcrUnavailableError(
@@ -423,7 +453,15 @@ def recognize(image: QImage, lang: str = "auto", upscale_small: bool = True) -> 
 
     if requested == "auto" and primary != "en-US" and "en-US" in languages:
         if _ascii_ratio(lines) > ASCII_RATIO:
-            en_base, en_meta = _scale_extra(base, meta, 2.0)
+            can_upscale = (
+                max(base.width(), base.height()) * 2 <= MAX_DIM
+                and (base.width() * base.height() <= CHUNK_AREA
+                     or (lines and sorted(l.height for l in lines)[len(lines) // 2] < 22))
+            )
+            if can_upscale:
+                en_base, en_meta = _scale_extra(base, meta, 2.0)
+            else:
+                en_base, en_meta = base, meta
             en_lines = _recognize_processed(en_base, "en-US", en_meta, bounds)
             if not en_lines:
                 en_lines = _recognize_processed(_invert(en_base), "en-US", en_meta, bounds)

@@ -111,6 +111,7 @@ class ShotController(QObject):
             except Exception:
                 pass
         if want in taken:
+            win_platform.unregister_hotkey(SHOT_HOTKEY_ID)
             log("截图热键与其它热键冲突，跳过注册：%s" % self.active_hotkey)
             return
         try:
@@ -156,6 +157,8 @@ class ShotController(QObject):
         overlay.selected.connect(self.on_region)
         overlay.canceled.connect(self.on_canceled)
         overlay.selection_started.connect(self.on_reselect)
+        if hasattr(overlay, "selection_aborted"):
+            overlay.selection_aborted.connect(self.on_selection_aborted)
         overlay.original_toggled.connect(self.on_toggle_original)
         overlay.start()
 
@@ -171,6 +174,7 @@ class ShotController(QObject):
         if card is not None:
             try:
                 card.close()
+                card.deleteLater()
             except Exception:
                 pass
 
@@ -185,6 +189,24 @@ class ShotController(QObject):
         if card is not None and hasattr(card, "show_loading"):
             card.show_loading("等待选区稳定…")
 
+    def on_selection_aborted(self):
+        """重选拖出后又缩回无效小选区：恢复现有卡片，不再卡在等待态。"""
+        self.place_pending = False
+        self.busy = False
+        card = self.card
+        if card is not None and hasattr(card, "cancel_loading"):
+            card.cancel_loading()
+
+    def _abort_region_error(self, msg):
+        self.busy = False
+        self.place_pending = False
+        self._close_overlay()
+        self.frozen = None
+        card = self.card
+        if card is not None and getattr(card, "_loading", False) and hasattr(card, "cancel_loading"):
+            card.cancel_loading()
+        self._report_error(msg)
+
     def on_region(self, rect):
         overlay = self.overlay
         frozen = self.frozen
@@ -192,23 +214,17 @@ class ShotController(QObject):
         self.timer.stop()
         self.pending = None
         if frozen is None or rect is None or rect.isNull():
-            self.busy = False
-            self._close_overlay()
-            self._report_error("选区无效，请重新截图")
+            self._abort_region_error("选区无效，请重新截图")
             return
         try:
             import screenshot_capture
             image = screenshot_capture.crop_region(frozen, rect)
             geometry = screenshot_capture.virtual_desktop_geometry()
         except Exception as e:
-            self.busy = False
-            self._close_overlay()
-            self._report_error("裁剪选区失败：%s" % e)
+            self._abort_region_error("裁剪选区失败：%s" % e)
             return
         if image is None or image.isNull():
-            self.busy = False
-            self._close_overlay()
-            self._report_error("选区太小或超出屏幕，请重新框选")
+            self._abort_region_error("选区太小或超出屏幕，请重新框选")
             return
 
         anchor = QRect()
@@ -324,6 +340,8 @@ class ShotController(QObject):
         card = self.card
         created = card is None
         if card is not None:
+            if self.place_pending and self.anchor is not None:
+                card._anchor = self.anchor
             card.update_result(result)
         else:
             card = ShotCard(result, self._host.cfg, dark=self._host._dark)
@@ -331,7 +349,8 @@ class ShotController(QObject):
             self.card = card
         # 只有新卡片/新选区才重新定位；用户拖动过或点“重译”时保持原位。
         if (created or self.place_pending) and self.anchor is not None:
-            card.place_near(self.anchor)
+            if card._anchor != self.anchor or created:
+                card.place_near(self.anchor)
             self.place_pending = False
         card.show()
         card.raise_()
@@ -359,13 +378,18 @@ class ShotController(QObject):
 
     def on_card_closed(self):
         self._bump_req()
-        self.card = None
+        card, self.card = self.card, None
         self.timer.stop()
         self.pending = None
         self.place_pending = False
         self.busy = False
         self._close_overlay()
         self.frozen = None
+        if card is not None:
+            try:
+                card.deleteLater()
+            except Exception:
+                pass
 
     def retranslate(self, direction=None):
         card = self.card
@@ -391,10 +415,7 @@ class ShotController(QObject):
 
     def apply_theme(self, cfg, dark):
         if self.card is not None:
-            self.card.cfg = dict(cfg)
-            self.card._dark = dark
-            self.card._apply_style()
-            self.card.toolbar._apply_style()
+            self.card.refresh_theme(cfg, dark)
 
     def shutdown(self):
         self._bump_req()

@@ -29,6 +29,7 @@ CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.jsonl"
 CACHE_PATH = DATA_DIR / "detail_cache.json"
 TRANSLATE_CACHE_PATH = DATA_DIR / "translate_cache.json"
+SHOT_CACHE_PATH = DATA_DIR / "shot_cache.json"
 LOG_PATH = DATA_DIR / "app.log"
 CACHE_MAX_ITEMS = 500
 CACHE_TTL = 7 * 86400

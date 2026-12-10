@@ -299,6 +299,7 @@ def fetch_detail(cfg, word):
 
 SHOT_CACHE_TTL = 24 * 3600
 SHOT_CACHE_LIMIT = 100
+SHOT_CHUNK_SIZE = 8
 _SHOT_CACHE_PREFIX = "shot"
 _SHOT_LINES_RULE = (
     "本次是屏幕截图逐行翻译：输入是 JSON 对象 {\"lines\": [...]}，lines 是要翻译的文本行。"
@@ -338,17 +339,23 @@ def _parse_json_array(content):
     text = _strip_fence(content)
     if not text:
         return None
-    candidates = [text]
-    match = re.search(r"\[[\s\S]*\]", text)
-    if match and match.group(0) != text:
-        candidates.append(match.group(0))
-    for candidate in candidates:
+    decoder = json.JSONDecoder()
+    data = None
+    pos = text.find("[")
+    while pos >= 0:
         try:
-            data = json.loads(candidate)
+            data, _ = decoder.raw_decode(text, pos)
+            break
         except Exception:
-            continue
-        if isinstance(data, list) and data and all(isinstance(item, str) for item in data):
-            return [item.strip() for item in data]
+            pos = text.find("[", pos + 1)
+    if data is None:
+        try:
+            data = json.loads(text)
+        except Exception:
+            return None
+    if (isinstance(data, list) and data
+            and all(isinstance(item, (str, int, float, bool)) for item in data)):
+        return [str(item).strip() for item in data]
     return None
 
 
@@ -440,14 +447,75 @@ def _translate_each_line(cfg, texts, direction, domain, cancel_event=None):
     return results
 
 
+def _is_fatal_llm_error(err):
+    """鉴权/配置缺失等致命错误无需切小块重试。"""
+    msg = str(err or "")
+    return any(tag in msg for tag in ("未配置 API Key", "（401）", "（403）"))
+
+
+def _request_batch_json(cfg, payload, direction, domain, cancel_event=None):
+    """请求整批等长 JSON 数组；解析或行数不齐时重试一次，返回 (list|None, last_content, error|None)。"""
+    system = build_translate_system(direction, domain) + "\n" + _SHOT_LINES_RULE
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": json.dumps({"lines": payload}, ensure_ascii=False)},
+    ]
+    last_content = ""
+    for attempt in range(2):
+        if cancel_event is not None and cancel_event.is_set():
+            return None, last_content, None
+        try:
+            last_content = chat(cfg, messages, max_tokens=min(4096, max(256, 64 * len(payload))))
+        except LLMError as err:
+            if _is_fatal_llm_error(err):
+                raise
+            return None, last_content, err
+        parsed = _parse_json_array(last_content)
+        if parsed is not None and len(parsed) == len(payload):
+            return parsed, last_content, None
+        if attempt == 0:
+            messages = messages + [
+                {"role": "assistant", "content": last_content[:2000]},
+                {"role": "user", "content":
+                    "输出不是与输入等长的 JSON 字符串数组。请只输出 JSON 数组，"
+                    "元素个数必须为 %d。" % len(payload)},
+            ]
+    return None, last_content, None
+
+
+def _translate_chunk_fallback(cfg, payload, direction, domain, cancel_event=None):
+    """大批量失败后按 SHOT_CHUNK_SIZE 分块，仅失败的块再降级逐行。"""
+    out = []
+    for start in range(0, len(payload), SHOT_CHUNK_SIZE):
+        if cancel_event is not None and cancel_event.is_set():
+            return None
+        chunk = payload[start:start + SHOT_CHUNK_SIZE]
+        translated, last_content, err = _request_batch_json(
+            cfg, chunk, direction, domain, cancel_event=cancel_event)
+        if cancel_event is not None and cancel_event.is_set():
+            return None
+        if translated is None:
+            translated = _translate_each_line(
+                cfg, chunk, direction, domain, cancel_event=cancel_event)
+            if cancel_event is not None and cancel_event.is_set():
+                return None
+            if translated is None:
+                if err is not None:
+                    raise err
+                raise UnalignedError(
+                    "译文与原文行数不一致，请重试", text=_unaligned_text(last_content))
+        out.extend(translated)
+    return out
+
+
 def translate_lines(cfg, lines, direction="auto", domain="general", force=False,
                     cancel_event=None) -> list[str]:
     """把多行 OCR 文本翻译成等长译文列表。
 
     - 纯数字 / 纯符号行不请求模型，原样回填；
-    - 先请求等长 JSON 数组，解析失败重试一次；行数仍不符则逐行降级（并发 2）；
+    - 先请求等长 JSON 数组，解析失败重试一次；大批量失败先按 8 行分块，仍不符再逐行降级（并发 2）；
     - 逐行仍失败抛 UnalignedError，text 为最后一次批量返回的整段译文；
-    - 成功结果按 shot|<model>|<direction>|<拼接文本> 缓存 24h / 100 条。
+    - 成功结果按 shot|<model>|<domain>|<direction>|<拼接文本> 缓存到独立 shot_cache.json（24h / 100 条）。
     """
     texts = [_line_text(item) for item in (lines or [])]
     if not texts:
@@ -466,13 +534,14 @@ def translate_lines(cfg, lines, direction="auto", domain="general", force=False,
         return result
     payload = [texts[index] for index in pending]
 
-    cache_key = "%s|%s|%s|%s" % (
+    cache_key = "%s|%s|%s|%s|%s" % (
         _SHOT_CACHE_PREFIX,
         cfg.get("model") or "",
+        domain,
         direction,
         "\n".join(payload),
     )
-    cache = config_store.load_cache(config_store.TRANSLATE_CACHE_PATH)
+    cache = config_store.load_cache(config_store.SHOT_CACHE_PATH)
     if not force:
         hit = config_store.cache_get(cache, cache_key, SHOT_CACHE_TTL)
         if isinstance(hit, list) and len(hit) == len(payload):
@@ -480,34 +549,22 @@ def translate_lines(cfg, lines, direction="auto", domain="general", force=False,
                 result[index] = str(value)
             return result
 
-    system = build_translate_system(direction, domain) + "\n" + _SHOT_LINES_RULE
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": json.dumps({"lines": payload}, ensure_ascii=False)},
-    ]
-    translated = None
-    last_content = ""
-    for attempt in range(2):
-        if cancel_event is not None and cancel_event.is_set():
-            return result
-        last_content = chat(cfg, messages, max_tokens=min(4096, max(256, 64 * len(payload))))
-        parsed = _parse_json_array(last_content)
-        if parsed is not None and len(parsed) == len(payload):
-            translated = parsed
-            break
-        if attempt == 0:
-            messages = messages + [
-                {"role": "assistant", "content": last_content[:2000]},
-                {"role": "user", "content":
-                    "输出不是与输入等长的 JSON 字符串数组。请只输出 JSON 数组，"
-                    "元素个数必须为 %d。" % len(payload)},
-            ]
+    translated, last_content, err = _request_batch_json(
+        cfg, payload, direction, domain, cancel_event=cancel_event)
+    if cancel_event is not None and cancel_event.is_set():
+        return result
 
     if translated is None:
+        if len(payload) > SHOT_CHUNK_SIZE:
+            translated = _translate_chunk_fallback(
+                cfg, payload, direction, domain, cancel_event=cancel_event)
+        else:
+            if err is not None:
+                raise err
+            translated = _translate_each_line(
+                cfg, payload, direction, domain, cancel_event=cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             return result
-        translated = _translate_each_line(
-            cfg, payload, direction, domain, cancel_event=cancel_event)
         if translated is None:
             raise UnalignedError("译文与原文行数不一致，请重试", text=_unaligned_text(last_content))
 
@@ -515,6 +572,6 @@ def translate_lines(cfg, lines, direction="auto", domain="general", force=False,
     for index, value in zip(pending, translated):
         result[index] = value
     cache[cache_key] = {"ts": time.time(), "data": list(translated)}
-    config_store.save_cache(config_store.TRANSLATE_CACHE_PATH, cache,
+    config_store.save_cache(config_store.SHOT_CACHE_PATH, cache,
                             ttl=SHOT_CACHE_TTL, limit=SHOT_CACHE_LIMIT)
     return result

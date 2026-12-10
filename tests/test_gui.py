@@ -570,3 +570,17 @@ def test_detail_ignores_stale_response(win, qapp):
     win._detail_data = None
     win._on_detail_done(3, {"senses": ["旧结果"]}, "m", "许可证")
     assert win._detail_data is None
+
+
+def test_long_translation_wraps_and_expands_row_height(win, qapp):
+    long_text = (
+        "Start typing the title of your target journal, transaction, or letter, "
+        "and then select the matching option from the dropdown menu right away."
+    )
+    win._req = 7
+    win._on_translate_done(7, [long_text])
+    assert win.list.wordWrap() is True
+    assert win.list.textElideMode() == qt.Qt.ElideNone
+    item = win.list.item(0)
+    assert item.sizeHint().height() > 30
+    assert win.list.height() > 36

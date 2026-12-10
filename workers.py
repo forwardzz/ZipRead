@@ -86,18 +86,21 @@ class ShotWorker(QThread):
 
     def _run_translate_only(self):
         """重译：已有 OCR 行，只调翻译（保留原图、段落分组和引擎信息）。"""
-        from shot_pipeline import build_result, compose_text, group_paragraphs, translate_texts
+        from shot_pipeline import (
+            _detect_direction, build_result, compose_text, group_paragraphs, translate_texts,
+        )
         from qt_compat import QImage
 
         image = self.image if self.image is not None else QImage()
         if self._paragraphs is not None:
             lines = list(self.lines)
             paragraphs = list(self._paragraphs) or group_paragraphs(lines)
+            texts_for_dir = "\n".join(line.text for line in lines)
             result = ShotResult(
                 image=image,
                 lines=lines,
                 translations=[],
-                direction=self.direction or "",
+                direction=self.direction or _detect_direction(texts_for_dir),
                 engine=self._engine or "winrt",
                 paragraphs=paragraphs,
                 translated_text=compose_text(lines, [], paragraphs),
@@ -109,7 +112,7 @@ class ShotWorker(QThread):
                 result.engine = self._engine
 
         texts = [line.text for line in result.lines]
-        direction = self.direction or result.direction or "auto"
+        direction = self.direction or result.direction or _detect_direction("\n".join(texts))
         try:
             translations = translate_texts(
                 self.cfg, texts, direction=direction, force=self.force,

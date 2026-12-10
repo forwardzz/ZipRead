@@ -19,7 +19,7 @@ from qt_compat import (
     QGraphicsDropShadowEffect, QHBoxLayout, QIcon, QLabel, QListWidget, QListWidgetItem,
     QImage, QMenu, QMessageBox, QPainter, QPixmap, QPushButton, QRect, QSize,
     QSystemTrayIcon, QTextBrowser, QTimer, QToolButton, QVBoxLayout, QWidget, Qt,
-    TRAY_DOUBLE_CLICK, TRAY_INFORMATION, TRAY_TRIGGER,
+    QFontMetrics, TRAY_DOUBLE_CLICK, TRAY_INFORMATION, TRAY_TRIGGER,
 )
 from config_store import (
     APP_NAME, BASE_DIR, PROVIDER_PRESETS, SELECTION_HOTKEY_ID, SHOT_HOTKEY_ID,
@@ -359,7 +359,7 @@ class MainWindow(QWidget):
         self.act_open = act_open
         menu.addAction(act_open)
         act_shot = QAction("截图翻译（%s）" % self._active_shot_hotkey, self)
-        act_shot.triggered.connect(self.start_shot)
+        act_shot.triggered.connect(lambda: QTimer.singleShot(120, self.start_shot))
         self.act_shot = act_shot
         menu.addAction(act_shot)
         menu.addSeparator()
@@ -727,11 +727,33 @@ class MainWindow(QWidget):
 
     # ---------- 尺寸与位置
 
+    def _set_list_wrap(self, wrap):
+        self.list.setWordWrap(bool(wrap))
+        self.list.setTextElideMode(Qt.ElideNone if wrap else Qt.ElideRight)
+
+    def _list_item_height(self, text):
+        max_list_w = max(120, (self.width() or WINDOW_W) - 68)
+        viewport = self.list.viewport()
+        viewport_w = viewport.width() if viewport is not None else 0
+        list_w = min(viewport_w, max_list_w) if (self.list.isVisible() and viewport_w > 60) else max_list_w
+        text_w = max(120, list_w - 20)
+        font = QFont(self.list.font())
+        if font.pixelSize() < 15:
+            font.setPixelSize(15)
+        fm = QFontMetrics(font)
+        rect = fm.boundingRect(QRect(0, 0, text_w, 2000), Qt.TextWordWrap, str(text or ""))
+        return max(30, rect.height() + 14)
+
     def adjust_height(self):
         list_h = 0
         if not self.list.isHidden() and self.list.count():
-            rows = max(1, min(self.list.count(), 6))
-            list_h = rows * 30 + 6
+            visible_rows = min(self.list.count(), 6)
+            total = 0
+            for idx in range(visible_rows):
+                item = self.list.item(idx)
+                row_h = item.sizeHint().height() if item is not None else 30
+                total += max(30, row_h)
+            list_h = min(total, 320) + 6
         detail_h = 206 if self.detail.isVisible() else 0
         height = 30 + 12 + 36 + 6
         if not self.history_header.isHidden():
@@ -852,6 +874,7 @@ class MainWindow(QWidget):
     def refresh_history(self, text, show_empty=False):
         if self.mode != "history":
             return
+        self._set_list_wrap(False)
         text = (text or "").strip()
         self.list.clear()
         items = [h for h in reversed(self._history) if not text or text in str(h.get("q", ""))]
@@ -876,11 +899,12 @@ class MainWindow(QWidget):
         self._update_hint()
 
     def _show_placeholder(self, text, color):
+        self._set_list_wrap(True)
         self.list.clear()
         item = QListWidgetItem(text)
         item.setFlags(Qt.NoItemFlags)
         item.setForeground(QColor(color))
-        item.setSizeHint(QSize(0, 30))
+        item.setSizeHint(QSize(0, self._list_item_height(text)))
         self.list.addItem(item)
         self.list.show()
         self.adjust_height()
@@ -946,12 +970,13 @@ class MainWindow(QWidget):
         self.mode = "result"
         self.candidates = list(cands)
         self._set_history_header(False)
+        self._set_list_wrap(True)
         self.list.clear()
         for c in cands:
             item = QListWidgetItem(c)
             item.setData(Qt.UserRole, c)
             item.setToolTip(c)
-            item.setSizeHint(QSize(0, 30))
+            item.setSizeHint(QSize(0, self._list_item_height(c)))
             self.list.addItem(item)
         self.list.setCurrentRow(0)
         self.list.show()
@@ -960,6 +985,8 @@ class MainWindow(QWidget):
         self.detail_btn.setEnabled(True)
         self.detail_btn.setText("详情")
         self.adjust_height()
+        if self.isVisible():
+            self._clamp_to_screen()
         self._update_hint()
         append_history(query, cands)
         self._history = [rec for rec in self._history if rec.get("q") != query]
@@ -1341,6 +1368,8 @@ class MainWindow(QWidget):
         shot_combo = self.cfg.get("hotkey_screenshot", "Alt+S")
         if shot_combo != self._active_shot_hotkey or not self._shot_hotkey_ok:
             self._register_shot_hotkey()
+            if not self._shot_hotkey_ok:
+                self._toast("截图热键注册失败：%s" % shot_combo, "#C0392B")
         self._update_tray_tooltip()
         if self._model_popup is not None:
             self._model_popup.hide()

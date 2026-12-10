@@ -4,6 +4,7 @@
 本模块不依赖任何 Qt Widget，供 shot_pipeline / shot_window 共享，避免重复实现。
 """
 
+import functools
 import html
 
 from theme import theme_colors
@@ -177,7 +178,7 @@ def build_table(lines, translations=None, image_width=0):
             parts = [translations[i] for i in cell["indices"]
                      if 0 <= i < len(translations) and translations[i]]
             if parts:
-                return " ".join(parts)
+                return functools.reduce(join_fragment, parts)
         return cell["text"]
 
     translated_rows = []

@@ -224,6 +224,8 @@ class SettingsDialog(QDialog):
         layout.addLayout(buttons)
 
         self.provider.currentIndexChanged.connect(self._on_provider_changed)
+        self.ocr_engine.currentIndexChanged.connect(self._sync_ocr_lang_enabled)
+        self._sync_ocr_lang_enabled()
         self._sync_session_visibility()
         self._test_worker = None
         if self.cfg.get("_key_error"):
@@ -240,6 +242,13 @@ class SettingsDialog(QDialog):
 
     def _sync_session_visibility(self):
         self.session.setEnabled(self.provider.currentData() == "opencode")
+
+    def _sync_ocr_lang_enabled(self):
+        uses_winrt = self.ocr_engine.currentData() != "rapid"
+        self.ocr_lang.setEnabled(uses_winrt)
+        self.ocr_lang.setToolTip(
+            "" if uses_winrt else "RapidOCR 默认使用统一多语言模型，无需单独选语言"
+        )
 
     def _toggle_advanced(self, checked):
         self.adv_panel.setVisible(bool(checked))

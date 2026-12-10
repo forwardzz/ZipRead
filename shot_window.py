@@ -104,6 +104,10 @@ class ShotPreview(QWidget):
                 color = image.pixelColor(int(x), int(y))
                 samples.append((color.red(), color.green(), color.blue()))
         if not samples:
+            for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+                color = image.pixelColor(x, y)
+                samples.append((color.red(), color.green(), color.blue()))
+        if not samples:
             return QColor(255, 255, 255)
         # 行距很紧时，行框上下 2px 可能落在相邻文字的笔画上。直接取平均
         # 会把白底和黑字混成灰条；按亮度取中位数，背景色占多数时仍是纯色。
@@ -155,31 +159,46 @@ class ShotPreview(QWidget):
         font_cap = max(9, min(20, int(round(median_h * 0.8))))
         painted = []
         for translated, rect, mapped in entries:
-            if any(_rect_overlap_ratio(mapped, previous) > 0.55 for previous in painted):
-                continue
-            background = self._sample_background(rect)
-            painter.fillRect(mapped.adjusted(-0.5, -0.5, 0.5, 0.5), background)
-            luminance = (background.red() * 0.299 + background.green() * 0.587
-                         + background.blue() * 0.114)
-            painter.setPen(QColor("#F7F7F7" if luminance < 140 else "#111111"))
             font = QFont(self.font())
             size = max(6, min(font_cap, int(mapped.height() * 0.62)))
             font.setPixelSize(size)
             metrics = QFontMetrics(font)
             max_width = max(4, int(mapped.width()) - 2)
             text = translated.replace("\n", " ")
+            use_wrap = False
             while size > 6 and metrics.horizontalAdvance(text) > max_width:
                 size -= 1
                 font.setPixelSize(size)
                 metrics = QFontMetrics(font)
-            if metrics.horizontalAdvance(text) > max_width:
-                text = metrics.elidedText(text, Qt.ElideRight, max_width)
+            text_w = metrics.horizontalAdvance(text)
+            if text_w > max_width:
+                if mapped.height() >= 26:
+                    wrap_size = max(8, min(font_cap, int(mapped.height() * 0.36)))
+                    font.setPixelSize(wrap_size)
+                    use_wrap = True
+                    cover_w = mapped.width()
+                else:
+                    text = metrics.elidedText(text, Qt.ElideRight, max_width)
+                    cover_w = mapped.width()
+            else:
+                orig_w = max(1.0, rect.width() * scale)
+                cover_w = max(orig_w, min(mapped.width(), float(text_w) + 6.0))
+            cover = QRectF(mapped.x(), mapped.y(), cover_w, mapped.height())
+            if any(_rect_overlap_ratio(cover, previous) > 0.55 for previous in painted):
+                continue
+            background = self._sample_background(rect)
+            painter.fillRect(cover.adjusted(-0.5, -0.5, 0.5, 0.5), background)
+            luminance = (background.red() * 0.299 + background.green() * 0.587
+                         + background.blue() * 0.114)
+            painter.setPen(QColor("#F7F7F7" if luminance < 140 else "#111111"))
             painter.save()
-            painter.setClipRect(mapped)
+            painter.setClipRect(cover)
             painter.setFont(font)
-            painter.drawText(mapped, int(Qt.AlignVCenter | Qt.AlignLeft), text)
+            flags = (int(Qt.AlignVCenter | Qt.AlignLeft | Qt.TextWordWrap)
+                     if use_wrap else int(Qt.AlignVCenter | Qt.AlignLeft))
+            painter.drawText(cover, flags, text)
             painter.restore()
-            painted.append(mapped)
+            painted.append(cover)
 
 
 def _event_global_pos(event):
@@ -207,6 +226,7 @@ class ShotToolbar(QWidget):
     def __init__(self, card):
         super().__init__(card)
         self.card = card
+        self._drag_offset = None
         self.setWindowFlags(
             Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
@@ -324,6 +344,41 @@ class ShotToolbar(QWidget):
             chosen = QRect(x, y, width, height)
         self.resize(chosen.width(), chosen.height())
         self.move(chosen.x(), chosen.y())
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            child = self.childAt(event.pos())
+            if not isinstance(child, QPushButton):
+                self._drag_offset = _event_global_pos(event) - self.card.frameGeometry().topLeft()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_offset is not None and (event.buttons() & Qt.LeftButton):
+            self.card.move(_event_global_pos(event) - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._drag_offset is not None:
+            self._drag_offset = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Tab, Qt.Key_Backtab):
+            if not event.isAutoRepeat():
+                self.card.toggle_original()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Escape:
+            self.card.close()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class ShotCard(QWidget):
@@ -529,6 +584,27 @@ class ShotCard(QWidget):
             self._refit_height()
         else:
             self._sync_toolbar()
+
+    def cancel_loading(self):
+        """重选无效或中止时撤销等待态，恢复原有结果。"""
+        if not self._loading:
+            return
+        if self.result is not None and (
+            self._has_lines(self.result) or getattr(self.result, "error", "")
+        ):
+            self.update_result(self.result)
+        else:
+            self._loading = False
+            self.status_label.hide()
+
+    def refresh_theme(self, cfg, dark):
+        self.cfg = dict(cfg or {})
+        self._dark = bool(dark)
+        self._apply_style()
+        self.toolbar._apply_style()
+        if self._table is not None:
+            self.body.setHtml(table_html(self._table, self._dark))
+        self.preview.set_result(self.result, self._dark)
 
     def update_result(self, result):
         old_has_lines = self._has_lines(self.result)

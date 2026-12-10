@@ -380,3 +380,219 @@ def test_retranslate_keep_size_preserves_content_and_same_text_keeps_overlay(qap
     assert card._preview_available() is True
     assert card._overlay_active() is True
     card.close()
+
+
+# ---------------------------------------------------------------- 8. 本轮深度审查修复回归
+
+def test_shot_cache_isolated_and_includes_domain(data_dir, monkeypatch):
+    import json
+    import time
+    import config_store
+
+    # 预先写入一条 3 天前的普通翻译缓存，不应被截图缓存的 24h TTL 删掉
+    old_ts = time.time() - 3 * 86400
+    config_store.save_cache(
+        config_store.TRANSLATE_CACHE_PATH,
+        {"m|general|刚度": {"ts": old_ts, "data": ["stiffness"]}},
+    )
+    calls = []
+
+    def fake_chat(cfg, messages, max_tokens, timeout=None):
+        calls.append(messages[0]["content"])
+        return '["result-%d"]' % len(calls)
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    out1 = llm.translate_lines({"model": "m"}, ["刚度"], domain="dev")
+    out2 = llm.translate_lines({"model": "m"}, ["刚度"], domain="dev")
+    out3 = llm.translate_lines({"model": "m"}, ["刚度"], domain="academic")
+    assert out1 == ["result-1"]
+    assert out2 == ["result-1"]
+    assert out3 == ["result-2"]
+    assert len(calls) == 2
+    assert config_store.SHOT_CACHE_PATH.exists()
+    normal_cache = json.loads(config_store.TRANSLATE_CACHE_PATH.read_text(encoding="utf-8"))
+    assert "m|general|刚度" in normal_cache
+
+
+def test_translate_lines_chunk_fallback_on_large_batch(data_dir, monkeypatch):
+    import json
+
+    batch_sizes = []
+
+    def fake_chat(cfg, messages, max_tokens, timeout=None):
+        user = messages[1]["content"]
+        if user.lstrip().startswith("{"):
+            lines = json.loads(user)["lines"]
+            batch_sizes.append(len(lines))
+            if len(lines) > llm.SHOT_CHUNK_SIZE:
+                return '["bad"]'
+            return json.dumps(["T:" + x for x in lines])
+        return '["still-bad"]'
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    lines = ["line %d" % i for i in range(10)]
+    out = llm.translate_lines({"model": "m"}, lines, direction="en2zh")
+    assert out == ["T:" + x for x in lines]
+    # 10 行整批+重试 2 次后按 8 行分块（8 + 2），而不是直接拆成 10 次逐行请求
+    assert batch_sizes == [10, 10, 8, 2]
+
+
+def test_parse_json_array_handles_trailing_brackets_and_scalars():
+    assert llm._parse_json_array('["a", "b"]\n[note: extra]') == ["a", "b"]
+    assert llm._parse_json_array('[123, true, "ok"]') == ["123", "True", "ok"]
+
+
+def test_translate_lines_cancel_mid_fallback_does_not_raise(data_dir, monkeypatch):
+    import config_store
+
+    ev = threading.Event()
+
+    def fake_chat(cfg, messages, max_tokens, timeout=None):
+        user = messages[1]["content"]
+        if user.lstrip().startswith("{"):
+            return '["only-one"]'
+        ev.set()
+        return "T:" + user
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    out = llm.translate_lines({"model": "m"}, ["甲", "乙"], cancel_event=ev)
+    assert out == ["甲", "乙"]
+    assert not config_store.SHOT_CACHE_PATH.exists()
+
+
+def test_normalize_lines_chains_hyphens_and_keeps_line_height():
+    lines = [
+        _line("hy-", 0, 0, 40, 20),
+        _line("phen-", 0, 24, 50, 20),
+        _line("ated", 0, 48, 40, 20),
+        _line("far-", 0, 120, 40, 20),
+        _line("away", 0, 220, 40, 20),
+    ]
+    merged = shot_pipeline.normalize_lines(lines)
+    assert [line.text for line in merged] == ["hyphenated", "far-", "away"]
+    assert merged[0].height == 20
+
+
+def test_group_paragraphs_tolerates_same_row_jitter():
+    lines = [
+        _line("名称", 30, 42, 42, 20),
+        _line("类型", 380, 43, 42, 20),
+        _line("大小", 702, 41, 42, 20),
+    ]
+    assert shot_pipeline.group_paragraphs(lines) == [[0, 1, 2]]
+
+
+def test_overlay_tiny_click_does_not_stick_card_in_loading(win, qapp, monkeypatch):
+    try:
+        from PyQt6.QtTest import QTest
+    except ImportError:
+        from PyQt5.QtTest import QTest
+
+    overlay = ScreenshotOverlay(_img(400, 300))
+    overlay.setGeometry(0, 0, 400, 300)
+    win._shot.overlay = overlay
+    overlay.selection_started.connect(win._shot.on_reselect)
+    overlay.selection_aborted.connect(win._shot.on_selection_aborted)
+
+    card = ShotCard(_result(translations=["已启用"]), win.cfg, dark=True)
+    win._shot.card = card
+    card.show()
+    qapp.processEvents()
+
+    # 1. 纯点击（无拖拽）：不应触发 on_reselect，卡片不能变 loading
+    QTest.mousePress(overlay, qt.Qt.LeftButton, qt.Qt.NoModifier, QPoint(20, 20))
+    QTest.mouseRelease(overlay, qt.Qt.LeftButton, qt.Qt.NoModifier, QPoint(22, 22))
+    qapp.processEvents()
+    assert card._loading is False
+    assert card.copy_btn.isEnabled() is True
+
+    # 2. 拖出 >= 4px 触发 on_reselect，再缩回 < 8px 松手：selection_aborted 应恢复卡片
+    from tests.test_shot_ui import send_mouse_move
+    QTest.mousePress(overlay, qt.Qt.LeftButton, qt.Qt.NoModifier, QPoint(20, 20))
+    send_mouse_move(overlay, QPoint(26, 20))
+    assert card._loading is True
+    send_mouse_move(overlay, QPoint(22, 22))
+    QTest.mouseRelease(overlay, qt.Qt.LeftButton, qt.Qt.NoModifier, QPoint(22, 22))
+    qapp.processEvents()
+    assert card._loading is False
+    assert card.copy_btn.isEnabled() is True
+    assert card.preview.result is not None
+    overlay.close()
+    card.close()
+
+
+def test_region_failure_clears_frozen_and_restores_card(win, qapp):
+    overlay = ScreenshotOverlay(_img(400, 300))
+    win._shot.overlay = overlay
+    win._shot.frozen = _img(400, 300)
+    card = ShotCard(_result(translations=["已启用"]), win.cfg, dark=True)
+    win._shot.card = card
+    win._shot_error = lambda msg: None
+
+    win._on_shot_reselect()
+    assert card._loading is True
+    win._on_shot_region(QRect())
+    assert win._shot_frozen is None
+    assert win._shot_overlay is None
+    assert card._loading is False
+    card.close()
+
+
+def test_apply_theme_refreshes_table_html_and_preview(win, qapp):
+    lines = [_line("Name", 10, 10, 40, 20), _line("Type", 200, 10, 40, 20),
+             _line("A", 10, 40, 40, 20), _line("B", 200, 40, 40, 20)]
+    res = _result(lines=lines, translations=["名称", "类型", "A", "B"])
+    card = ShotCard(res, win.cfg, dark=True)
+    win._shot.card = card
+    dark_html = card.body.toHtml()
+    assert "#E8EAED" in dark_html or "#e8eaed" in dark_html
+    win._shot.apply_theme(win.cfg, False)
+    light_html = card.body.toHtml()
+    assert card.preview._dark is False
+    assert "#1F2329" in light_html or "#1f2329" in light_html
+    card.close()
+
+
+def test_toolbar_drags_card_in_text_mode(qapp):
+    try:
+        from PyQt6.QtCore import QEvent as _Event, QPointF
+        from PyQt6.QtGui import QMouseEvent
+        press_type, move_type, release_type = (
+            _Event.Type.MouseButtonPress, _Event.Type.MouseMove,
+            _Event.Type.MouseButtonRelease)
+    except ImportError:
+        from PyQt5.QtCore import QEvent as _Event, QPointF
+        from PyQt5.QtGui import QMouseEvent
+        press_type, move_type, release_type = (
+            _Event.MouseButtonPress, _Event.MouseMove,
+            _Event.MouseButtonRelease)
+
+    card = ShotCard(_result(translations=["你好"]), {}, dark=True)
+    card.place_near(QRect(120, 120, 360, 140))
+    card.show()
+    qapp.processEvents()
+    before = card.pos()
+    start = card.toolbar.title_label.geometry().center()
+    QApplication_cls = qt.QApplication
+    QApplication_cls.sendEvent(card.toolbar, QMouseEvent(
+        press_type, QPointF(start), QPointF(card.toolbar.mapToGlobal(start)),
+        qt.Qt.LeftButton, qt.Qt.LeftButton, qt.Qt.NoModifier))
+    moved = start + QPoint(25, 18)
+    QApplication_cls.sendEvent(card.toolbar, QMouseEvent(
+        move_type, QPointF(moved), QPointF(card.toolbar.mapToGlobal(moved)),
+        qt.Qt.NoButton, qt.Qt.LeftButton, qt.Qt.NoModifier))
+    QApplication_cls.sendEvent(card.toolbar, QMouseEvent(
+        release_type, QPointF(moved), QPointF(card.toolbar.mapToGlobal(moved)),
+        qt.Qt.LeftButton, qt.Qt.NoButton, qt.Qt.NoModifier))
+    assert card.pos() == before + QPoint(25, 18)
+    card.close()
+
+
+def test_shot_worker_translate_only_resolves_direction(qapp, monkeypatch):
+    monkeypatch.setattr(llm, "translate_lines", lambda *a, **k: ["你好"])
+    worker = workers.ShotWorker({"model": "m"}, image=_img(), lines=[_line("hello")], direction="")
+    worker.set_source_meta(paragraphs=[[0]], engine="rapid")
+    got = []
+    worker.done.connect(got.append)
+    worker.run()
+    assert got and got[0].direction == "en2zh"

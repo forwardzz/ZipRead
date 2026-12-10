@@ -33,7 +33,12 @@ SMALL_W = 160
 SMALL_H = 60
 SMALL_AREA = 10000
 UPSCALE = 2.0
+PAD_UPSCALED = 24
 MAX_UPSCALE_SIDE = 4000
+TILE = 1400              # 与 ocr_winrt 一致：大于 2MP 或长边 >1600 时分块，避开 RapidOCR max_side_len=2000 压缩小字
+OVERLAP = 0.10
+CHUNK_AREA = 2_000_000
+MAX_SINGLE_SIDE = 1600
 
 _engine = None
 _engine_lock = threading.Lock()
@@ -160,11 +165,23 @@ def _upscale_if_small(arr):
     return resized, UPSCALE
 
 
-def _rect_from_box(box, scale, width, height):
+def _pad_border(arr, pad=PAD_UPSCALED):
+    if pad <= 0:
+        return arr, 0
+    try:
+        import cv2
+
+        padded = cv2.copyMakeBorder(arr, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+        return padded, pad
+    except Exception:
+        return arr, 0
+
+
+def _rect_from_box(box, scale, width, height, pad=0):
     import numpy as np
 
     pts = np.asarray(box, dtype=float).reshape(-1, 2)
-    xs, ys = pts[:, 0], pts[:, 1]
+    xs, ys = pts[:, 0] - pad, pts[:, 1] - pad
     x0 = int(np.floor(xs.min() / scale))
     y0 = int(np.floor(ys.min() / scale))
     x1 = int(np.ceil(xs.max() / scale))
@@ -174,6 +191,118 @@ def _rect_from_box(box, scale, width, height):
     x1 = max(x0 + 1, min(width, x1))
     y1 = max(y0 + 1, min(height, y1))
     return QRect(x0, y0, x1 - x0, y1 - y0)
+
+
+def _tile_starts(total, tile, overlap):
+    if total <= tile:
+        return [0]
+    step = max(1, tile - overlap)
+    starts = list(range(0, total - tile + 1, step))
+    if starts[-1] != total - tile:
+        starts.append(total - tile)
+    return starts
+
+
+def _tile_boxes(width, height):
+    if width * height <= CHUNK_AREA and max(width, height) <= MAX_SINGLE_SIDE:
+        return [(0, 0, width, height)]
+    tw = min(width, TILE)
+    th = min(height, TILE)
+    ox = max(8, int(tw * OVERLAP))
+    oy = max(8, int(th * OVERLAP))
+    boxes = []
+    for y in _tile_starts(height, th, oy):
+        for x in _tile_starts(width, tw, ox):
+            boxes.append((x, y, min(width, x + tw), min(height, y + th)))
+    return boxes
+
+
+def _norm_text(s):
+    return "".join((s or "").split()).casefold()
+
+
+def _overlap(a, b):
+    inter = a.intersected(b)
+    if inter.isEmpty():
+        return False
+    area = inter.width() * inter.height()
+    smallest = min(a.width() * a.height(), b.width() * b.height())
+    if smallest and area >= smallest * 0.5:
+        return True
+    cx1, cy1 = a.center().x(), a.center().y()
+    cx2, cy2 = b.center().x(), b.center().y()
+    limit = max(4, min(a.height(), b.height()) // 2)
+    return abs(cx1 - cx2) <= limit and abs(cy1 - cy2) <= limit
+
+
+def _dedupe(lines):
+    kept = []
+    for line in lines:
+        t_new = _norm_text(line.text)
+        replaced = False
+        duplicate = False
+        for idx, prev in enumerate(kept):
+            if not _overlap(line.rect, prev.rect):
+                continue
+            t_old = _norm_text(prev.text)
+            if t_new == t_old:
+                if line.confidence > prev.confidence:
+                    kept[idx] = line
+                duplicate = True
+                break
+            # 重叠分块边界截断时保留更完整的那条
+            if t_new and t_old and (t_new in t_old or t_old in t_new):
+                if len(t_new) > len(t_old):
+                    kept[idx] = line
+                replaced = True
+                break
+        if not duplicate and not replaced:
+            kept.append(line)
+    return kept
+
+
+def _extract_lines(output, scale, pad, offset_x, offset_y, img_w, img_h):
+    boxes = getattr(output, "boxes", None)
+    texts = getattr(output, "txts", None)
+    scores = getattr(output, "scores", None)
+    if boxes is None or texts is None:
+        return []
+    lines = []
+    for index, text in enumerate(texts):
+        text = (text or "").strip()
+        if not text:
+            continue
+        try:
+            box = boxes[index]
+        except (IndexError, TypeError):
+            continue
+        # 把块内坐标平移到整张预处理图后再映射回原图物理像素
+        shifted = [[pt[0] + offset_x, pt[1] + offset_y] for pt in box]
+        rect = _rect_from_box(shifted, scale, img_w, img_h, pad=pad)
+        try:
+            score = float(scores[index]) if scores is not None else 1.0
+        except (IndexError, TypeError, ValueError):
+            score = 1.0
+        lines.append(OcrLine(text=text, rect=rect, height=rect.height(), confidence=score))
+    return lines
+
+
+def _run_tiled(engine, arr, scale, pad, img_w, img_h):
+    h, w = arr.shape[:2]
+    tiles = _tile_boxes(w, h)
+    lines = []
+    for x0, y0, x1, y1 in tiles:
+        piece = arr if (x0 == 0 and y0 == 0 and x1 == w and y1 == h) else arr[y0:y1, x0:x1]
+        if len(tiles) > 1 and piece.size and int(piece.min()) == int(piece.max()):
+            continue
+        try:
+            output = engine(piece)
+        except OcrError:
+            raise
+        except Exception as e:
+            raise OcrError("RapidOCR 识别失败：%s" % e)
+        lines.extend(_extract_lines(output, scale, pad, x0, y0, img_w, img_h))
+    return _dedupe(lines) if len(tiles) > 1 else lines
 
 
 # ---------------------------------------------------------------- 对外接口
@@ -188,38 +317,18 @@ def recognize(image: QImage, lang: str = "auto", upscale_small: bool = True) -> 
     arr = _to_bgr(image)
     if arr is None:
         raise OcrError("OCR 输入图像为空")
+    img_w, img_h = image.width(), image.height()
     scale = 1.0
+    pad = 0
     if upscale_small:
         arr, scale = _upscale_if_small(arr)
+        if scale > 1.0:
+            arr, pad = _pad_border(arr)
     engine = _get_engine()
     with _run_lock:
-        try:
-            output = engine(arr)
-        except OcrError:
-            raise
-        except Exception as e:
-            raise OcrError("RapidOCR 识别失败：%s" % e)
+        lines = _run_tiled(engine, arr, scale, pad, img_w, img_h)
+        if not lines and pad > 0:
+            lines = _run_tiled(engine, 255 - arr, scale, pad, img_w, img_h)
 
-    boxes = getattr(output, "boxes", None)
-    texts = getattr(output, "txts", None)
-    scores = getattr(output, "scores", None)
-    if boxes is None or texts is None:
-        return []
-
-    lines = []
-    for index, text in enumerate(texts):
-        text = (text or "").strip()
-        if not text:
-            continue
-        try:
-            box = boxes[index]
-        except (IndexError, TypeError):
-            continue
-        rect = _rect_from_box(box, scale, image.width(), image.height())
-        try:
-            score = float(scores[index]) if scores is not None else 1.0
-        except (IndexError, TypeError, ValueError):
-            score = 1.0
-        lines.append(OcrLine(text=text, rect=rect, height=rect.height(), confidence=score))
     lines.sort(key=lambda line: (line.rect.y(), line.rect.x()))
     return lines

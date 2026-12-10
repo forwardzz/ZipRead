@@ -32,6 +32,7 @@ def data_dir(tmp_path, monkeypatch):
         "HISTORY_PATH": tmp_path / "history.jsonl",
         "CACHE_PATH": tmp_path / "detail_cache.json",
         "TRANSLATE_CACHE_PATH": tmp_path / "translate_cache.json",
+        "SHOT_CACHE_PATH": tmp_path / "shot_cache.json",
         "LOG_PATH": tmp_path / "app.log",
     }
     for name, value in paths.items():

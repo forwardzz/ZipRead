@@ -205,3 +205,41 @@ def test_model_dir_falls_back_to_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(ocr_rapid, "__file__", str(fake))
     monkeypatch.setattr(config_store, "DATA_DIR", tmp_path / "data")
     assert ocr_rapid.model_dir() == str(tmp_path / "data" / "ocr_models")
+
+
+def test_rapid_tiles_large_image_and_skips_blank_tiles(qapp, monkeypatch):
+    pytest.importorskip("numpy")
+    import numpy as np
+
+    shapes = []
+
+    class Out:
+        def __init__(self, txt):
+            self.boxes = np.array([[[10, 10], [90, 10], [90, 30], [10, 30]]], dtype=float)
+            self.txts = (txt,)
+            self.scores = (0.95,)
+
+    def fake_engine(piece):
+        shapes.append(piece.shape[:2])
+        return Out("top-left")
+
+    monkeypatch.setattr(ocr_rapid, "_get_engine", lambda: fake_engine)
+
+    # 2600x1800 图：只有左上角有非纯色像素，其余分块纯白应被跳过
+    fmt = getattr(QImage, "Format_RGB32", None) or QImage.Format.Format_RGB32
+    image = QImage(2600, 1800, fmt)
+    image.fill(0xFFFFFF)
+    for x in range(20, 40):
+        image.setPixel(x, 20, 0x000000)
+
+    lines = ocr_rapid.recognize(image)
+    assert len(shapes) == 1
+    assert shapes[0] == (1400, 1400)
+    assert [line.text for line in lines] == ["top-left"]
+
+
+def test_rapid_dedupe_keeps_longer_overlap_text():
+    short = OcrLine("Hello wor", QRect(100, 50, 120, 20), 20, confidence=0.9)
+    full = OcrLine("Hello world", QRect(100, 50, 150, 20), 20, confidence=0.88)
+    kept = ocr_rapid._dedupe([short, full])
+    assert [line.text for line in kept] == ["Hello world"]

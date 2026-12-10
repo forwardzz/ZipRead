@@ -35,7 +35,7 @@ from config_store import (
     APP_DIR, APP_NAME, APP_VERSION, BASE_DIR, CACHE_MAX_ITEMS, CACHE_PATH, CACHE_TTL,
     CONFIG_PATH, CRYPTPROTECT_UI_FORBIDDEN, DATA_DIR, DEFAULT_CONFIG, FROZEN, HISTORY_PATH,
     HOTKEY_ID, LOG_PATH, MODEL_CHOICES, MODEL_PRESETS, PROVIDER_PRESETS,
-    SELECTION_HOTKEY_ID, SERVER_NAME, SHOT_HOTKEY_ID, STARTUP_DIR, STARTUP_FILE,
+    SELECTION_HOTKEY_ID, SERVER_NAME, SHOT_CACHE_PATH, SHOT_HOTKEY_ID, STARTUP_DIR, STARTUP_FILE,
     TRANSLATE_CACHE_PATH,
     WINDOW_W, _DATA_BLOB, _blob_from_bytes, _clean_model_entry, _data_override,
     _dpapi_protect, _dpapi_unprotect, _merge_config, _needs_key_migration, _public_config,
@@ -46,11 +46,11 @@ from config_store import (
 )
 
 from llm import (
-    DETAIL_SYSTEM, DETAIL_USER, DOMAINS, LLMError, TRANSLATE_DIRECTIONS, TRANSLATE_SYSTEM,
-    _DOMAIN_HINTS, _DOMAIN_PREFIX_RE, _TRANSLATE_TEMPLATES, _chat_one, _normalize_detail,
-    build_translate_system, chat, detect_direction, fetch_detail, has_cjk,
-    is_local_endpoint, is_translatable, parse_candidates, parse_domain_prefix,
-    provider_chain, translate_text,
+    DETAIL_SYSTEM, DETAIL_USER, DOMAINS, LLMError, SHOT_CACHE_LIMIT, SHOT_CACHE_TTL,
+    TRANSLATE_DIRECTIONS, TRANSLATE_SYSTEM, UnalignedError, _DOMAIN_HINTS, _DOMAIN_PREFIX_RE,
+    _TRANSLATE_TEMPLATES, _chat_one, _normalize_detail, build_translate_system, chat,
+    detect_direction, fetch_detail, has_cjk, is_local_endpoint, is_translatable,
+    parse_candidates, parse_domain_prefix, provider_chain, translate_lines, translate_text,
 )
 
 from theme import (
@@ -69,8 +69,8 @@ from win_platform import (
 from workers import DetailWorker, ShotWorker, TestWorker, TranslateWorker
 
 from shot_types import (
-    NoTextError, OcrError, OcrLine, OcrUnavailableError, RegionTooLargeError, ShotError,
-    ShotResult,
+    NoTextError, OcrError, OcrLine, OcrUnavailableError, RegionTooLargeError,
+    ShotCanceledError, ShotError, ShotResult,
 )
 
 from shot_overlay import ScreenshotOverlay

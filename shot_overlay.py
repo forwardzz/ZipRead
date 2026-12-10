@@ -2,8 +2,8 @@
 """截图框选遮罩：冻结屏幕图 + 半透明遮罩 + 红框选区。"""
 
 from qt_compat import (
-    ANTIALIASING, QApplication, QColor, QImage, QPainter, QRect, Qt, QWidget, QT6,
-    pyqtSignal,
+    ANTIALIASING, QApplication, QColor, QFontMetrics, QImage, QPainter, QRect, Qt, QWidget,
+    QT6, pyqtSignal,
 )
 
 if QT6:
@@ -35,6 +35,7 @@ class ScreenshotOverlay(QWidget):
     selected = pyqtSignal(QRect)
     canceled = pyqtSignal()
     selection_started = pyqtSignal()
+    selection_aborted = pyqtSignal()
     original_toggled = pyqtSignal()
 
     def __init__(self, frozen, parent=None):
@@ -43,6 +44,7 @@ class ScreenshotOverlay(QWidget):
         self._start = None
         self._current = None
         self._dragging = False
+        self._drag_notified = False
         self._done = False
         self._locked = False
         self._hint = HINT_TEXT
@@ -58,9 +60,12 @@ class ScreenshotOverlay(QWidget):
     def start(self):
         """覆盖整个虚拟桌面并显示。"""
         screen = QApplication.primaryScreen()
-        if screen is not None:
-            self.setGeometry(screen.virtualGeometry())
+        virtual_geo = screen.virtualGeometry() if screen is not None else None
+        if virtual_geo is not None:
+            self.setGeometry(virtual_geo)
         self.show()
+        if virtual_geo is not None and self.geometry() != virtual_geo:
+            self.setGeometry(virtual_geo)
         self.raise_()
         self.activateWindow()
         self.setFocus(Qt.OtherFocusReason)
@@ -129,6 +134,13 @@ class ScreenshotOverlay(QWidget):
 
     # ---------- 鼠标 / 键盘
 
+    def _clamp_pos(self, pos):
+        if self.width() <= 0 or self.height() <= 0:
+            return pos
+        x = max(0, min(self.width() - 1, pos.x()))
+        y = max(0, min(self.height() - 1, pos.y()))
+        return pos.__class__(x, y)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.RightButton:
             self.canceled.emit()
@@ -136,14 +148,14 @@ class ScreenshotOverlay(QWidget):
             event.accept()
             return
         if event.button() == Qt.LeftButton:
-            pos = _event_pos(event)
+            pos = self._clamp_pos(_event_pos(event))
             self._locked = False
             self._start = pos
             self._current = pos
             self._dragging = True
+            self._drag_notified = False
             self._hint = HINT_TEXT
             self.setCursor(Qt.CrossCursor)
-            self.selection_started.emit()
             self.update()
             event.accept()
             return
@@ -151,7 +163,12 @@ class ScreenshotOverlay(QWidget):
 
     def mouseMoveEvent(self, event):
         if self._dragging:
-            self._current = _event_pos(event)
+            self._current = self._clamp_pos(_event_pos(event))
+            if (not self._drag_notified and self._start is not None
+                    and (abs(self._current.x() - self._start.x()) >= 4
+                         or abs(self._current.y() - self._start.y()) >= 4)):
+                self._drag_notified = True
+                self.selection_started.emit()
             self.update()
             event.accept()
             return
@@ -160,14 +177,21 @@ class ScreenshotOverlay(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self._dragging:
             self._dragging = False
+            self._current = self._clamp_pos(_event_pos(event))
             rect = self._selection_rect()
             if rect.width() < MIN_SELECTION or rect.height() < MIN_SELECTION:
                 self._hint = "选区太小，请重新框选"
                 self._start = None
                 self._current = None
+                if self._drag_notified:
+                    self._drag_notified = False
+                    self.selection_aborted.emit()
                 self.update()
                 event.accept()
                 return
+            if not self._drag_notified:
+                self._drag_notified = True
+                self.selection_started.emit()
             image_rect = self.image_selection()
             self._lock()
             self.selected.emit(image_rect)
@@ -201,14 +225,34 @@ class ScreenshotOverlay(QWidget):
 
     # ---------- 绘制
 
+    @staticmethod
+    def _draw_badge(painter, rect, text):
+        painter.save()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 175))
+        painter.drawRoundedRect(rect, 4, 4)
+        painter.setPen(QColor("#FFFFFF"))
+        painter.drawText(rect, Qt.AlignCenter, text)
+        painter.restore()
+
+    def _hint_anchor_rect(self):
+        """多屏时把底部提示放到主屏底中央，避免压在双屏拼接缝上。"""
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            local = QRect(self.mapFromGlobal(geo.topLeft()), geo.size()).intersected(self.rect())
+            if not local.isEmpty():
+                return local
+        return self.rect()
+
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(ANTIALIASING)
         if self._frozen is not None and not self._frozen.isNull():
             p.drawImage(self.rect(), self._frozen)
         else:
             p.fillRect(self.rect(), QColor("#000000"))
 
+        p.setRenderHint(ANTIALIASING)
         rect = self._selection_rect()
         if rect.isNull() or rect.width() <= 0 or rect.height() <= 0:
             p.fillRect(self.rect(), QColor(0, 0, 0, MASK_ALPHA))
@@ -218,15 +262,23 @@ class ScreenshotOverlay(QWidget):
             p.drawRect(rect.adjusted(0, 0, -1, -1))
             if not self._locked:
                 self._paint_handles(p, rect)
-                p.setPen(QColor("#FFFFFF"))
-                p.drawText(rect.left(), max(14, rect.top() - 6),
-                           "%d × %d" % (self.image_selection().width(),
-                                        self.image_selection().height()))
+                img_rect = self.image_selection()
+                label = "%d × %d" % (img_rect.width(), img_rect.height())
+                fm = QFontMetrics(p.font())
+                bw = fm.horizontalAdvance(label) + 14
+                bh = fm.height() + 6
+                bx = max(4, min(rect.left(), self.width() - bw - 4))
+                by = rect.top() - bh - 4 if rect.top() >= bh + 6 else rect.top() + 4
+                self._draw_badge(p, QRect(bx, by, bw, bh), label)
 
         if self._hint:
-            p.setPen(QColor("#FFFFFF"))
-            p.drawText(self.rect().adjusted(0, 0, 0, -14),
-                       Qt.AlignHCenter | Qt.AlignBottom, self._hint)
+            fm = QFontMetrics(p.font())
+            hw = fm.horizontalAdvance(self._hint) + 20
+            hh = fm.height() + 10
+            area = self._hint_anchor_rect()
+            hx = area.left() + max(0, (area.width() - hw) // 2)
+            hy = area.bottom() - hh - 14
+            self._draw_badge(p, QRect(hx, hy, hw, hh), self._hint)
         p.end()
 
     def _paint_mask(self, painter, rect):

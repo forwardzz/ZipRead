@@ -49,14 +49,21 @@ def normalize_line_text(text: str) -> str:
 
 
 def _merge_hyphen(prev, nxt):
-    """行尾 "word-" + 下一行小写开头 → 合并为一行。"""
+    """行尾 "word-" + 下一行小写开头 → 合并为一行（需垂直邻近，避免跨列误拼）。"""
     if not prev.text.endswith("-") or not _SOFT_HYPHEN_RE.search(prev.text):
         return None
     if not nxt.text or not ("a" <= nxt.text[0] <= "z"):
         return None
+    prev_h = max(1, prev.height or prev.rect.height())
+    nxt_h = max(1, nxt.height or nxt.rect.height())
+    line_h = max(prev_h, nxt_h)
+    if nxt.rect.top() < prev.rect.top():
+        return None
+    if nxt.rect.top() - prev.rect.bottom() - 1 > max(24.0, line_h * 2.5):
+        return None
     text = prev.text[:-1] + nxt.text
     rect = prev.rect.united(nxt.rect)
-    return OcrLine(text=text, rect=rect, height=rect.height(),
+    return OcrLine(text=text, rect=rect, height=line_h,
                    confidence=min(prev.confidence, nxt.confidence))
 
 
@@ -70,17 +77,13 @@ def normalize_lines(lines: list[OcrLine]) -> list[OcrLine]:
         cleaned.append(OcrLine(text=text, rect=line.rect, height=line.height or line.rect.height(),
                                confidence=line.confidence))
     merged = []
-    index = 0
-    while index < len(cleaned):
-        current = cleaned[index]
-        if index + 1 < len(cleaned):
-            combined = _merge_hyphen(current, cleaned[index + 1])
+    for current in cleaned:
+        if merged:
+            combined = _merge_hyphen(merged[-1], current)
             if combined is not None:
-                merged.append(combined)
-                index += 2
+                merged[-1] = combined
                 continue
         merged.append(current)
-        index += 1
     return merged
 
 
@@ -212,12 +215,14 @@ def group_paragraphs(lines: list[OcrLine], gap_ratio: float = GAP_RATIO) -> list
     heights = [line.height or line.rect.height() for line in lines]
     median_height = _median(heights) or 1.0
     threshold = max(1.0, median_height * float(gap_ratio))
+    row_tol = max(4.0, median_height * 0.5)
     paragraphs = [[0]]
     for index in range(1, len(lines)):
         prev = lines[index - 1].rect
         current = lines[index].rect
         gap = current.top() - prev.bottom() - 1
-        if gap > threshold or current.top() < prev.top():
+        same_row = abs(current.center().y() - prev.center().y()) <= row_tol
+        if gap > threshold or (current.top() < prev.top() and not same_row):
             paragraphs.append([index])
         else:
             paragraphs[-1].append(index)
@@ -266,8 +271,8 @@ def _detect_direction(text):
 
 def build_result(image: QImage, lines: list[OcrLine], engine: str = "winrt") -> ShotResult:
     """归一化 → 过滤 → 分段 → 方向 → 填 translated_text（此刻仍是原文）。"""
-    normalized = merge_fragments(normalize_lines(lines))
-    filtered = filter_lines(normalized)
+    cleaned = filter_lines(normalize_lines(lines))
+    filtered = filter_lines(merge_fragments(cleaned))
     paragraphs = group_paragraphs(filtered)
     text = "\n".join(line.text for line in filtered)
     result = ShotResult(

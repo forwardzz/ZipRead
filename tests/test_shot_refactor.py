@@ -5,20 +5,20 @@ import threading
 
 import pytest
 
-import quicktranslate.llm as llm
-import quicktranslate.ui.main_window as main_window
-import quicktranslate.ocr.ocr_engine as ocr_engine
+import peekread.llm as llm
+import peekread.ui.main_window as main_window
+import peekread.ocr.ocr_engine as ocr_engine
 import qt
-import quicktranslate.shot.screenshot_capture as screenshot_capture
-import quicktranslate.shot.shot_layout as shot_layout
-import quicktranslate.shot.shot_pipeline as shot_pipeline
-import quicktranslate.ui.shot_window as shot_window
-import quicktranslate.win_platform as win_platform
-import quicktranslate.workers as workers
-from quicktranslate.qt_compat import QColor, QImage, QObject, QPoint, QRect, pyqtSignal
-from quicktranslate.ui.shot_overlay import ScreenshotOverlay
-from quicktranslate.shot.shot_types import NoTextError, OcrLine, ShotCanceledError, ShotResult
-from quicktranslate.ui.shot_window import ShotCard
+import peekread.shot.screenshot_capture as screenshot_capture
+import peekread.shot.shot_layout as shot_layout
+import peekread.shot.shot_pipeline as shot_pipeline
+import peekread.ui.shot_window as shot_window
+import peekread.win_platform as win_platform
+import peekread.workers as workers
+from peekread.qt_compat import QColor, QImage, QObject, QPoint, QRect, pyqtSignal
+from peekread.ui.shot_overlay import ScreenshotOverlay
+from peekread.shot.shot_types import NoTextError, OcrLine, ShotCanceledError, ShotResult
+from peekread.ui.shot_window import ShotCard
 
 try:
     _FMT_RGB32 = QImage.Format.Format_RGB32
@@ -308,12 +308,12 @@ def _key_event(key, autorep=False):
         from PyQt5.QtCore import QEvent
         from PyQt5.QtGui import QKeyEvent
         ev_type = QEvent.KeyPress
-    from quicktranslate.qt_compat import Qt
+    from peekread.qt_compat import Qt
     return QKeyEvent(ev_type, key, Qt.NoModifier, "", autorep)
 
 
 def test_long_press_tab_autorepeat_ignored_on_overlay_and_card(qapp):
-    from quicktranslate.qt_compat import QApplication, Qt
+    from peekread.qt_compat import QApplication, Qt
 
     # 1. ScreenshotOverlay：长按 Tab 自动连发不重复触发 original_toggled
     overlay = ScreenshotOverlay(_img(300, 200))
@@ -387,7 +387,7 @@ def test_retranslate_keep_size_preserves_content_and_same_text_keeps_overlay(qap
 def test_shot_cache_isolated_and_includes_domain(data_dir, monkeypatch):
     import json
     import time
-    import quicktranslate.config_store as config_store
+    import peekread.config_store as config_store
 
     # 预先写入一条 3 天前的普通翻译缓存，不应被截图缓存的 24h TTL 删掉
     old_ts = time.time() - 3 * 86400
@@ -443,7 +443,7 @@ def test_parse_json_array_handles_trailing_brackets_and_scalars():
 
 
 def test_translate_lines_cancel_mid_fallback_does_not_raise(data_dir, monkeypatch):
-    import quicktranslate.config_store as config_store
+    import peekread.config_store as config_store
 
     ev = threading.Event()
 

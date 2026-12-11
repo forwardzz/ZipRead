@@ -8,7 +8,7 @@ shot_pipeline / shot_overlay / shot_window / shot_controller / workers 共同引
 
 from dataclasses import dataclass, field
 
-from quicktranslate.qt_compat import QImage, QRect
+from peekread.qt_compat import QImage, QRect
 
 
 class ShotError(Exception):

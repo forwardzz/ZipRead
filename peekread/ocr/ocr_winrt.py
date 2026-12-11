@@ -12,9 +12,9 @@
 import asyncio
 import threading
 
-from quicktranslate.qt_compat import QColor, QImage, QPainter, QRect, Qt
+from peekread.qt_compat import QColor, QImage, QPainter, QRect, Qt
 
-from quicktranslate.shot.shot_types import OcrError, OcrLine, OcrUnavailableError
+from peekread.shot.shot_types import OcrError, OcrLine, OcrUnavailableError
 
 try:  # PyQt6 主线
     from PyQt6.QtCore import QBuffer, QIODevice
@@ -311,8 +311,8 @@ def _engine_for(lang):
 
 
 def _png_bytes(image):
-    import quicktranslate.shot.screenshot_capture as screenshot_capture
-    from quicktranslate.shot.shot_types import ShotError
+    import peekread.shot.screenshot_capture as screenshot_capture
+    from peekread.shot.shot_types import ShotError
 
     try:
         return screenshot_capture.image_to_png_bytes(image)

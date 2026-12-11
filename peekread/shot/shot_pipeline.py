@@ -11,13 +11,13 @@
 
 import re
 
-import quicktranslate.llm as llm
-import quicktranslate.ocr.ocr_engine as ocr_engine
-from quicktranslate.qt_compat import QImage
-from quicktranslate.shot.shot_layout import join_fragment as _join_fragment
-from quicktranslate.shot.shot_layout import median as _median
-from quicktranslate.shot.shot_layout import rect_overlap_ratio
-from quicktranslate.shot.shot_types import (
+import peekread.llm as llm
+import peekread.ocr.ocr_engine as ocr_engine
+from peekread.qt_compat import QImage
+from peekread.shot.shot_layout import join_fragment as _join_fragment
+from peekread.shot.shot_layout import median as _median
+from peekread.shot.shot_layout import rect_overlap_ratio
+from peekread.shot.shot_types import (
     NoTextError, OcrLine, RegionTooLargeError, ShotCanceledError, ShotError, ShotResult,
 )
 
@@ -352,7 +352,7 @@ def translate_texts(cfg, texts, direction="auto", force=False, max_lines=None,
 
 def _is_nearly_black(image):
     try:
-        import quicktranslate.shot.screenshot_capture as screenshot_capture
+        import peekread.shot.screenshot_capture as screenshot_capture
         return screenshot_capture.average_luma(image) < 3.0
     except Exception:
         return False

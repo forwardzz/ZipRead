@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# GUI 测试不弹窗；数据写到临时目录，绝不碰真实的 %APPDATA%\QuickTranslate
+# GUI 测试不弹窗；数据写到临时目录，绝不碰真实的 %APPDATA%\PeekRead
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["QT_DATA_DIR"] = tempfile.mkdtemp(prefix="quicktranslate-tests-")
+os.environ["QT_DATA_DIR"] = tempfile.mkdtemp(prefix="peekread-tests-")
 
 import pytest  # noqa: E402
 
@@ -23,7 +23,7 @@ import pytest  # noqa: E402
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """每个用例独立的配置/历史/缓存目录。"""
-    import quicktranslate.config_store as config_store
+    import peekread.config_store as config_store
     import qt
 
     paths = {
@@ -46,7 +46,7 @@ def data_dir(tmp_path, monkeypatch):
 @pytest.fixture()
 def fake_chat(monkeypatch):
     """替换网络请求，返回固定候选文本并记录调用。"""
-    import quicktranslate.llm as llm
+    import peekread.llm as llm
     import qt
 
     calls = []

@@ -1,4 +1,4 @@
-# QuickTranslate · 快译
+# PeekRead
 
 > Stuck on a Chinese word? Hit `Alt+Q`, type it, and get three English candidates with phonetics and examples. Number keys copy and dismiss.
 
@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/github/license/forwardzz/quick-translate)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://github.com/forwardzz/quick-translate/releases/latest)
 
-Writing English and stuck on a Chinese concept — 刚度 (stiffness), 防抖 (debounce) — switching to a browser breaks your flow, yet a full dictionary app is overkill. QuickTranslate is a tray-resident lookup popup: `Alt+Q` shows it beside the cursor, type Chinese, press Enter, pick from up to three common English equivalents, and copy one with a number key.
+Writing English and stuck on a Chinese concept — 刚度 (stiffness), 防抖 (debounce) — switching to a browser breaks your flow, yet a full dictionary app is overkill. PeekRead is a tray-resident lookup popup: `Alt+Q` shows it beside the cursor, type Chinese, press Enter, pick from up to three common English equivalents, and copy one with a number key.
 
 It talks directly to any OpenAI-compatible endpoint (Alibaba DashScope `qwen3.8-flash` by default; DeepSeek or a custom endpoint also work) with your own API key. **Queries go only to the endpoint you configure**; the key and history stay on your machine.
 
@@ -17,12 +17,15 @@ It talks directly to any OpenAI-compatible endpoint (Alibaba DashScope `qwen3.8-
 
 ## Download (portable)
 
-Grab `QuickTranslate-<version>-win64.exe` from [Releases](https://github.com/forwardzz/quick-translate/releases/latest). Double-click to run — **no Python needed**. Config lives in `%APPDATA%\QuickTranslate\config.json`; the API key is stored locally and never bundled.
+Grab `PeekRead-<version>-win64.exe` from [Releases](https://github.com/forwardzz/quick-translate/releases/latest). Double-click to run — **no Python needed**. Config lives in `%APPDATA%\PeekRead\config.json`; the API key is stored locally and never bundled.
+
+> The app is now PeekRead (the GitHub repository is still forwardzz/quick-translate). The v2.3.0 installer is still published as `QuickTranslate-2.3.0-win64.exe`; downloads switch to `PeekRead-3.0.0-win64.exe` with 3.0.0.
+> On first launch, config/history/caches are copied from `%APPDATA%\QuickTranslate` to `%APPDATA%\PeekRead`; the old folder is kept and the old `QuickTranslate.vbs` startup entry becomes `PeekRead.vbs`.
 
 Verify the download if you like:
 
 ```bat
-certutil -hashfile QuickTranslate-<version>-win64.exe SHA256
+certutil -hashfile PeekRead-<version>-win64.exe SHA256
 ```
 
 Compare it with `SHA256SUMS.txt` from the same release.
@@ -48,7 +51,7 @@ Press `Alt+C` (configurable via `hotkey_chat` in Advanced settings) to toggle a 
 
 - **OCR-free screenshot injection**: While the chat window is active, pressing `Alt+S` (or clicking the `📷 截图` button in the composer) hides the chat window briefly, lets you drag a region on the frozen screen overlay, and **skips the 1-second delay and local OCR**, injecting the cropped in-memory image directly into the chat attachment strip (`Ctrl+V` image paste is also supported).
 - **Retained OCR screenshot translation**: A dedicated `🔍 截图翻译` button remains in the chat composer to launch the OCR translation card manually without injecting into chat; when the chat window is inactive or hidden, `Alt+S` continues to perform normal OCR screenshot translation.
-- **Privacy & persistence**: Text chat history is saved to `%APPDATA%\QuickTranslate\chat_history.jsonl`, while screenshots stay strictly in memory and are never written to disk.
+- **Privacy & persistence**: Text chat history is saved to `%APPDATA%\PeekRead\chat_history.jsonl`, while screenshots stay strictly in memory and are never written to disk.
 
 ## Screenshot translation (`Alt+S`)
 
@@ -86,7 +89,7 @@ On first launch without a key, the settings window opens automatically; you can 
 
 - Provider: `dashscope` / `opencode` / `custom`
 - API key, base URL, model
-- Changes apply immediately; config is written to `%APPDATA%\QuickTranslate\config.json`
+- Changes apply immediately; config is written to `%APPDATA%\PeekRead\config.json`
 
 Environment variables override the config (highest priority): `QT_API_KEY`, `QT_PROVIDER`, `QT_BASE_URL`, `QT_MODEL`, `QT_TIMEOUT` (and `QT_CHAT_API_KEY`, `QT_CHAT_BASE_URL`, `QT_CHAT_MODEL` for chat).
 
@@ -109,7 +112,7 @@ Environment variables override the config (highest priority): `QT_API_KEY`, `QT_
 
 ## Config and data
 
-Everything lives in `%APPDATA%\QuickTranslate\`:
+Everything lives in `%APPDATA%\PeekRead\`:
 
 - `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection` / `hotkey_chat`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), chat config (`chat`), model list (`models`), screenshot OCR (`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`)
 - `history.jsonl`: search history, one entry per line, 500 max; compacted by query once over 256 KB
@@ -155,20 +158,20 @@ The source tree needs no build. For a single-file exe:
 
 ```bat
 pip install -r requirements-dev.txt
-pyinstaller --noconfirm --clean QuickTranslate.spec
+pyinstaller --noconfirm --clean PeekRead.spec
 ```
 
-Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE) and bundles the RapidOCR models plus onnxruntime, producing a **~103 MB** binary (27 MB for the WinOCR-only build; the extra size is cv2, onnxruntime and the 6.9 MB models). Onefile extracts about 245 MB of runtime on every launch, so `--version` cold start is **~2.8 s** (the old build took ~1.4 s); OCR engine warm-up is ~0.36 s. `dist\QuickTranslate.exe` runs on double-click; when launched with arguments from a terminal (`QuickTranslate.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
+Packaging flags live in `PeekRead.spec`, which excludes unused Qt modules (Qml/Quick/Svg/ANGLE) and bundles the RapidOCR models plus onnxruntime, producing a **~103 MB** binary (27 MB for the WinOCR-only build; the extra size is cv2, onnxruntime and the 6.9 MB models). Onefile extracts about 245 MB of runtime on every launch, so `--version` cold start is **~2.8 s** (the old build took ~1.4 s); OCR engine warm-up is ~0.36 s. `dist\PeekRead.exe` runs on double-click; when launched with arguments from a terminal (`PeekRead.exe --version`) it attaches back to the parent console. In the packaged build, "run at startup" points at the exe itself, so re-check it after moving the file.
 
 > **conda users**: Anaconda's PyQt ships renamed `Qt6Core_conda.dll` files that PyInstaller cannot detect, producing an exe that fails with `ImportError: DLL load failed while importing QtCore`. Create a clean `python -m venv .venv`, `pip install PyQt6 pyinstaller`, and build there — that is how this repo's releases are built.
 
 ## Troubleshooting
 
-- **Screenshot translation shows "系统未安装 WinRT OCR 组件：No module named 'winrt'"**: when the default `RapidOCR` engine is unavailable (e.g., `rapidocr>=3.10` is missing in the Python environment running `qt.py`, or only the legacy `rapidocr-onnxruntime` is installed), QuickTranslate falls back to Windows OCR (`winrt`), which raises this error if the `winrt` packages are also missing (the same happens if `shot_ocr_engine` is set to `winrt` without `winrt` installed). Fix:
+- **Screenshot translation shows "系统未安装 WinRT OCR 组件：No module named 'winrt'"**: when the default `RapidOCR` engine is unavailable (e.g., `rapidocr>=3.10` is missing in the Python environment running `qt.py`, or only the legacy `rapidocr-onnxruntime` is installed), PeekRead falls back to Windows OCR (`winrt`), which raises this error if the `winrt` packages are also missing (the same happens if `shot_ocr_engine` is set to `winrt` without `winrt` installed). Fix:
   1. Run `pip install -r requirements.txt` in the **exact** Python environment launching `qt.py` (note that `start.vbs` uses `PATH`/conda `pythonw.exe`, not `.venv`);
-  2. **Quit and restart** the running QuickTranslate tray process after installing dependencies;
+  2. **Quit and restart** the running PeekRead tray process after installing dependencies;
   3. Keep Settings → Advanced → OCR engine on `RapidOCR` (default) or `auto` (if you specifically want `Windows OCR`, install `winrt-runtime` / `winrt-Windows.Media.Ocr` etc. plus the Windows OCR language pack);
-  4. Or use the portable Release `QuickTranslate-<ver>-win64.exe`, which bundles all OCR dependencies and models.
+  4. Or use the portable Release `PeekRead-<ver>-win64.exe`, which bundles all OCR dependencies and models.
 - **"Invalid or unauthorized API key (401)"**: wrong/expired key, or a base URL that does not match the provider.
 - **Timeouts**: the default is 15 s; switch models in settings or check `HTTP_PROXY` / `HTTPS_PROXY`.
 - **Hotkey does nothing**: `Alt+Q` / `Alt+W` may be taken; change them in Advanced settings or edit `hotkey` / `hotkey_selection` in `config.json` (e.g. `ctrl+alt+q`).
@@ -183,11 +186,11 @@ Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules 
 ```
 quick-translate/
 ├─ qt.py                 # single entry (GUI + CLI; facade still exports qt.<name>)
-├─ quicktranslate/       # implementation package: app/config_store/llm/theme/win_platform/workers/qt_compat
+├─ peekread/             # implementation package: app/config_store/llm/theme/win_platform/workers/qt_compat
 │  ├─ ui/                # main window, settings, widgets, chat, shot card/controller
 │  ├─ shot/              # capture, layout and OCR pipeline
 │  └─ ocr/               # OCR dispatcher, RapidOCR, WinRT OCR
-├─ QuickTranslate.spec   # PyInstaller recipe
+├─ PeekRead.spec         # PyInstaller recipe
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop manifests and release notes
 ├─ tools/                # icon, demo GIF and social preview generators

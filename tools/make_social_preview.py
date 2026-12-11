@@ -67,7 +67,7 @@ def main():
 
     # 左侧品牌
     d.text((72, 96), "QUICKTRANSLATE", font=font(F_MONO, 22), fill=ACCENT)
-    d.text((70, 140), "快译", font=font(F_BOLD, 128), fill=FG)
+    d.text((70, 140), "PeekRead", font=font(F_BOLD, 128), fill=FG)
     d.text((78, 300), "中英互查 · 一个热键 · 两秒拿到答案",
            font=font(F_REG, 30), fill=MUTED)
 

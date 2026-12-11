@@ -7,20 +7,20 @@ import html
 import re
 import time
 
-import quicktranslate.config_store as config_store
-import quicktranslate.llm as llm
-import quicktranslate.shot.screenshot_capture as screenshot_capture
-import quicktranslate.workers as workers
-from quicktranslate.config_store import append_chat_message, clear_chat_history, load_chat_history, log
-from quicktranslate.qt_compat import (
+import peekread.config_store as config_store
+import peekread.llm as llm
+import peekread.shot.screenshot_capture as screenshot_capture
+import peekread.workers as workers
+from peekread.config_store import append_chat_message, clear_chat_history, load_chat_history, log
+from peekread.qt_compat import (
     EVENT_MOUSE_MOVE, EVENT_MOUSE_PRESS, EVENT_MOUSE_RELEASE, FRAME_NONE,
     POLICY_EXPANDING, QApplication, QColor, QCursor, QFrame,
     QGraphicsDropShadowEffect, QHBoxLayout, QImage, QLabel, QPixmap, QPlainTextEdit,
     QPushButton, QScrollArea, QSizeGrip, QTextBrowser, QTimer, QToolButton,
     QVBoxLayout, QWidget, Qt, pyqtSignal,
 )
-from quicktranslate.theme import chat_qss, resolve_dark, theme_colors, toast_color
-from quicktranslate.ui.ui_utils import _event_global_pos, fit_dialog_size
+from peekread.theme import chat_qss, resolve_dark, theme_colors, toast_color
+from peekread.ui.ui_utils import _event_global_pos, fit_dialog_size
 
 CHAT_DEFAULT_W = 560
 CHAT_DEFAULT_H = 640
@@ -135,7 +135,7 @@ def render_chat_html(turns, dark=False):
             "<div style='font-family:Microsoft YaHei UI,Segoe UI;color:%s;"
             "padding:26px 12px;text-align:center;line-height:1.7'>"
             "<div style='font-size:14px;color:%s;font-weight:bold;margin-bottom:6px'>"
-            "QuickTranslate 对话助手</div>"
+            "PeekRead 对话助手</div>"
             "<div style='font-size:12px'>按 <b>Alt+S</b> 或点击下方「📷 截图」框选画面直接提问（不经 OCR）；"
             "<br>也支持 <b>Ctrl+V</b> 粘贴剪贴板图片，或点击「🔍 截图翻译」做 OCR 翻译。</div>"
             "</div>" % (t["subtext"], t["text"])
@@ -376,7 +376,7 @@ class ChatWindow(QWidget):
 
         self._apply_window_flags()
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setWindowTitle("QuickTranslate Chat")
+        self.setWindowTitle("PeekRead Chat")
         self._fit_default_size()
         self._build_ui()
         self.apply_theme(self._dark, self.cfg)
@@ -445,7 +445,7 @@ class ChatWindow(QWidget):
         hlay.setContentsMargins(14, 0, 10, 0)
         hlay.setSpacing(6)
 
-        self.title_label = QLabel("QuickTranslate Chat")
+        self.title_label = QLabel("PeekRead Chat")
         self.title_label.setObjectName("chatTitle")
         hlay.addWidget(self.title_label)
 

@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """截图翻译控制器：收拢热键注册、框选防抖、请求代际防竞态、结果卡片与重译生命周期。"""
 
-from quicktranslate.qt_compat import QImage, QObject, QRect, QTimer
-from quicktranslate.config_store import SHOT_HOTKEY_ID, log
-from quicktranslate.ui.shot_overlay import ScreenshotOverlay
-from quicktranslate.shot.shot_types import ShotResult
-from quicktranslate.ui.shot_window import ShotCard
-import quicktranslate.win_platform as win_platform
-import quicktranslate.workers as workers
+from peekread.qt_compat import QImage, QObject, QRect, QTimer
+from peekread.config_store import SHOT_HOTKEY_ID, log
+from peekread.ui.shot_overlay import ScreenshotOverlay
+from peekread.shot.shot_types import ShotResult
+from peekread.ui.shot_window import ShotCard
+import peekread.win_platform as win_platform
+import peekread.workers as workers
 
 SHOT_AUTO_DELAY_MS = 1000
 BLACK_SCREEN_LUMA = 3.0
@@ -141,7 +141,7 @@ class ShotController(QObject):
         if self.overlay is not None or self.card is not None:
             return None
         try:
-            import quicktranslate.shot.screenshot_capture as screenshot_capture
+            import peekread.shot.screenshot_capture as screenshot_capture
             frozen = screenshot_capture.capture_desktop()
         except Exception as e:
             self._report_capture_error("截图失败：%s" % e)
@@ -267,7 +267,7 @@ class ShotController(QObject):
             self._abort_region_error("选区无效，请重新截图")
             return
         try:
-            import quicktranslate.shot.screenshot_capture as screenshot_capture
+            import peekread.shot.screenshot_capture as screenshot_capture
             image = screenshot_capture.crop_region(frozen, rect)
             geometry = screenshot_capture.virtual_desktop_geometry()
         except Exception as e:

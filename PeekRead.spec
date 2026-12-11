@@ -104,7 +104,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='QuickTranslate',
+    name='PeekRead',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

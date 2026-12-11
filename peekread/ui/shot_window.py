@@ -3,17 +3,17 @@
 
 import math
 
-from quicktranslate.qt_compat import (
+from peekread.qt_compat import (
     ANTIALIASING, EVENT_KEY_PRESS, FRAME_NONE, SMOOTH_TRANSFORM, QApplication, QColor, QFont,
     QFontMetrics, QFrame, QHBoxLayout, QImage, QLabel, QPainter, QPushButton,
     QRect, QRectF, QScrollArea, QStackedWidget, QTextBrowser, QVBoxLayout,
     QWidget, Qt, pyqtSignal,
 )
-from quicktranslate.shot.shot_layout import (
+from peekread.shot.shot_layout import (
     build_table, median as _median, rect_overlap_ratio as _rect_overlap_ratio, table_html,
 )
-from quicktranslate.shot.shot_types import ShotResult
-from quicktranslate.theme import resolve_dark, theme_colors
+from peekread.shot.shot_types import ShotResult
+from peekread.theme import resolve_dark, theme_colors
 
 MIN_WIDTH = 320
 MAX_WIDTH = 720

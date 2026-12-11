@@ -14,5 +14,5 @@ RapidAI/RapidOCR v3.10.0（onnx / PP-OCRv6）：
 - https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_tiny.onnx
 - https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_tiny.onnx（URL 里的 cls 同理，见 rapidocr default_models.yaml）
 
-打包时由 QuickTranslate.spec 收进 `ocr_models/`，运行时优先读 `_MEIPASS/ocr_models`；
-源码运行时优先读仓库内本目录；整个目录缺失时，rapidocr 才会自动下载到 `%APPDATA%\\QuickTranslate\\ocr_models`。
+打包时由 PeekRead.spec 收进 `ocr_models/`，运行时优先读 `_MEIPASS/ocr_models`；
+源码运行时优先读仓库内本目录；整个目录缺失时，rapidocr 才会自动下载到 `%APPDATA%\\PeekRead\\ocr_models`。

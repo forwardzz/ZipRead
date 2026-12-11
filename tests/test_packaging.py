@@ -35,7 +35,7 @@ def test_normalize_version_rejects_others(bad):
 def test_read_hash_from_sums_picks_exact_asset(tmp_path):
     sums = tmp_path / "SHA256SUMS.txt"
     sums.write_text(
-        "%s  QuickTranslate-1.2.0-win64.exe\n%s  QuickTranslate-1.3.0-win64.exe\n"
+        "%s  PeekRead-1.2.0-win64.exe\n%s  PeekRead-1.3.0-win64.exe\n"
         % ("b" * 64, SHA),
         encoding="utf-8",
     )
@@ -55,7 +55,7 @@ def test_generated_manifests_are_consistent(tmp_path):
     by_type = {}
     for path in winget_dir.glob("*.yaml"):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        assert data["PackageIdentifier"] == "forwardzz.QuickTranslate"
+        assert data["PackageIdentifier"] == "forwardzz.PeekRead"
         assert data["PackageVersion"] == "1.3.0"
         by_type[data["ManifestType"]] = data
     assert set(by_type) == {"version", "installer", "defaultLocale"}
@@ -64,10 +64,10 @@ def test_generated_manifests_are_consistent(tmp_path):
     assert installer["Architecture"] == "x64"
     assert installer["InstallerSha256"] == SHA.upper()
     assert installer["InstallerUrl"].endswith(
-        "/v1.3.0/QuickTranslate-1.3.0-win64.exe"
+        "/v1.3.0/PeekRead-1.3.0-win64.exe"
     )
     assert installer["InstallerType"] == "portable"
-    assert installer["Commands"] == ["QuickTranslate"]
+    assert installer["Commands"] == ["PeekRead"]
 
     locale = by_type["defaultLocale"]
     assert locale["PackageLocale"] == "en-US"
@@ -77,8 +77,8 @@ def test_generated_manifests_are_consistent(tmp_path):
     scoop = json.loads(scoop_file.read_text(encoding="utf-8"))
     assert scoop["version"] == "1.3.0"
     assert scoop["hash"] == SHA
-    assert scoop["url"].endswith("#/QuickTranslate.exe")
-    assert scoop["shortcuts"] == [["QuickTranslate.exe", "QuickTranslate"]]
+    assert scoop["url"].endswith("#/PeekRead.exe")
+    assert scoop["shortcuts"] == [["PeekRead.exe", "PeekRead"]]
     assert scoop["checkver"] == {"github": pm.REPO}
     assert "$version" in scoop["autoupdate"]["url"]
 
@@ -92,7 +92,7 @@ def test_write_manifests_rejects_bad_hash(tmp_path):
 # 截图翻译：winrt OCR 的打包配置（静态断言，不真打包）
 # ---------------------------------------------------------------------------
 
-SPEC_PATH = ROOT / "QuickTranslate.spec"
+SPEC_PATH = ROOT / "PeekRead.spec"
 PROBE_PATH = ROOT / "tools" / "pack_ocr_probe.py"
 
 WINRT_MODULES = (
@@ -123,7 +123,7 @@ def _assigned_list(tree, name):
 
 def test_spec_declares_winrt_hiddenimports():
     hidden = _assigned_list(_spec_tree(), "WINRT_HIDDENIMPORTS")
-    assert hidden, "QuickTranslate.spec 必须显式声明 WINRT_HIDDENIMPORTS"
+    assert hidden, "PeekRead.spec 必须显式声明 WINRT_HIDDENIMPORTS"
     for module in WINRT_MODULES:
         assert module in hidden, "缺少 winrt hiddenimport：%s" % module
 
@@ -166,7 +166,7 @@ def test_spec_declares_rapidocr_hiddenimports():
         ),
         None,
     )
-    assert node is not None, "QuickTranslate.spec 必须声明 RAPIDOCR_HIDDENIMPORTS"
+    assert node is not None, "PeekRead.spec 必须声明 RAPIDOCR_HIDDENIMPORTS"
     constants = {
         n.value
         for n in ast.walk(node.value)

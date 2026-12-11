@@ -12,8 +12,8 @@ import time
 import pytest
 
 import qt
-import quicktranslate.theme as theme
-import quicktranslate.win_platform as win_platform
+import peekread.theme as theme
+import peekread.win_platform as win_platform
 
 
 # ---------------------------------------------------------------- 翻译方向与领域
@@ -358,12 +358,12 @@ def test_cli_version_and_help(capsys):
     assert qt.cli_main(["--version"]) == 0
     assert capsys.readouterr().out.strip() == qt.APP_VERSION
     assert qt.cli_main(["-h"]) == 0
-    assert "QuickTranslate" in capsys.readouterr().out
+    assert "PeekRead" in capsys.readouterr().out
 
 
 def test_cli_rejects_empty_and_symbols(capsys):
     assert qt.cli_main([]) == 2
-    assert "QuickTranslate" in capsys.readouterr().err
+    assert "PeekRead" in capsys.readouterr().err
     assert qt.cli_main(["12345"]) == 0
     assert "没有可翻译" in capsys.readouterr().err
 

@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""QuickTranslate —— Windows 全局热键中文速查翻译工具。
+"""PeekRead —— Windows 全局热键中文速查翻译工具。
 
 用法：
     pythonw qt.py               # 托盘常驻（无控制台）
     python  qt.py 刚度           # 命令行直接翻译
     python  qt.py --copy 刚度    # 翻译并把结果写入剪贴板
 
-配置与历史保存在 %APPDATA%\\QuickTranslate\\。
+配置与历史保存在 %APPDATA%\\PeekRead\\。
 """
 
 import sys
 
-from quicktranslate.qt_compat import (
+from peekread.qt_compat import (
     ANTIALIASING, DIALOG_ACCEPTED, ECHO_PASSWORD, EVENT_KEY_PRESS, EVENT_MOUSE_MOVE,
     EVENT_MOUSE_PRESS, EVENT_MOUSE_RELEASE, EVENT_WINDOW_DEACTIVATE,
     FONT_WEIGHT_BOLD, FRAME_NONE, MB_NO, MB_YES, PALETTE_ALTERNATE_BASE, PALETTE_BASE,
@@ -30,9 +30,9 @@ from quicktranslate.qt_compat import (
 )
 
 if QT6:  # Qt5 分支没有兼容元类
-    from quicktranslate.qt_compat import _QtMeta
+    from peekread.qt_compat import _QtMeta
 
-from quicktranslate.config_store import (
+from peekread.config_store import (
     APP_DIR, APP_NAME, APP_VERSION, BASE_DIR, CACHE_MAX_ITEMS, CACHE_PATH, CACHE_TTL,
     CHAT_HISTORY_PATH, CHAT_HOTKEY_ID, CONFIG_PATH, CRYPTPROTECT_UI_FORBIDDEN, DATA_DIR,
     DEFAULT_CONFIG, FROZEN, HISTORY_PATH,
@@ -45,11 +45,11 @@ from quicktranslate.config_store import (
     compact_chat_history, compact_history, decrypt_secret,
     encrypt_secret, get_cached_detail, is_encrypted_secret, load_cache, load_chat_history,
     load_config,
-    load_detail_cache, load_history, log, migrate_models, normalize_models,
+    load_detail_cache, load_history, log, migrate_legacy_data, migrate_models, normalize_models,
     parse_models_text, save_cache, save_config, save_detail_cache, translate_cache_key,
 )
 
-from quicktranslate.llm import (
+from peekread.llm import (
     ChatCanceledError, DETAIL_SYSTEM, DETAIL_USER, DOMAINS, LLMError, SHOT_CACHE_LIMIT,
     SHOT_CACHE_TTL, TRANSLATE_DIRECTIONS, TRANSLATE_SYSTEM, UnalignedError, _DOMAIN_HINTS,
     _DOMAIN_PREFIX_RE, _TRANSLATE_TEMPLATES, _chat_one, _normalize_detail,
@@ -59,47 +59,49 @@ from quicktranslate.llm import (
     provider_chain, resolve_chat_provider, translate_lines, translate_text,
 )
 
-from quicktranslate.theme import (
+from peekread.theme import (
     APPEARANCE_OPTIONS, THEMES, _TOAST_DARK, app_palette, chat_qss, detail_qss,
     detect_system_dark, history_qss, main_qss, popup_qss, resolve_dark, settings_qss,
     theme_colors, toast_color,
 )
 
-from quicktranslate.win_platform import (
+from peekread.win_platform import (
     HotkeyFilter, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VK_CONTROL,
     VK_MENU, _MSG, _TTS_LOCK, _TTS_QUEUE, _TTS_THREAD, _tts_worker, autostart_enabled,
-    capture_selection, connect_existing, copy_to_clipboard, parse_hotkey, register_hotkey,
+    capture_selection, connect_existing, copy_to_clipboard, migrate_legacy_startup, parse_hotkey, register_hotkey,
     restore_clipboard, send_copy_shortcut, set_autostart, snapshot_clipboard, speak_word,
     unregister_hotkey,
 )
 
-from quicktranslate.workers import ChatWorker, DetailWorker, ShotWorker, TestWorker, TranslateWorker
+from peekread.workers import ChatWorker, DetailWorker, ShotWorker, TestWorker, TranslateWorker
 
-from quicktranslate.shot.shot_types import (
+from peekread.shot.shot_types import (
     NoTextError, OcrError, OcrLine, OcrUnavailableError, RegionTooLargeError,
     ShotCanceledError, ShotError, ShotResult,
 )
 
-from quicktranslate.ui.shot_overlay import ScreenshotOverlay
+from peekread.ui.shot_overlay import ScreenshotOverlay
 
-from quicktranslate.ui.shot_window import ShotCard
+from peekread.ui.shot_window import ShotCard
 
-from quicktranslate.ui.ui_utils import _event_global_pos, build_detail_html, fit_dialog_size
+from peekread.ui.ui_utils import _event_global_pos, build_detail_html, fit_dialog_size
 
-from quicktranslate.ui.widgets import ModelPopup, SmartLineEdit
+from peekread.ui.widgets import ModelPopup, SmartLineEdit
 
-from quicktranslate.ui.dialogs import HistoryDialog, SettingsDialog, _BG_WORKERS
+from peekread.ui.dialogs import HistoryDialog, SettingsDialog, _BG_WORKERS
 
-from quicktranslate.ui.chat_window import (
+from peekread.ui.chat_window import (
     AttachmentStrip, ChatInputEdit, ChatWindow, markdown_to_html, prepare_image_data_url,
     render_chat_html,
 )
 
-from quicktranslate.ui.main_window import MainWindow
+from peekread.ui.main_window import MainWindow
 
-from quicktranslate.app import USAGE, _ensure_console, cli_main, gui_main
+from peekread.app import USAGE, _ensure_console, cli_main, gui_main
 
 if __name__ == "__main__":
+    migrate_legacy_data()
+    migrate_legacy_startup()
     if len(sys.argv) > 1:
         sys.exit(cli_main(sys.argv[1:]))
     sys.exit(gui_main())

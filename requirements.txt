@@ -2,7 +2,7 @@ PyQt6>=6.5
 comtypes>=1.2; sys_platform == "win32"
 
 # 截图翻译默认 OCR：RapidOCR + PP-OCRv6 tiny（onnxruntime CPU 推理）
-# 模型随仓库 assets/ocr_models 提供；源码缺该目录时才下载约 6.6 MB 到 %APPDATA%\QuickTranslate\ocr_models；
+# 模型随仓库 assets/ocr_models 提供；源码缺该目录时才下载约 6.6 MB 到 %APPDATA%\PeekRead\ocr_models；
 # 打包版直接用内置模型，离线可用。
 rapidocr>=3.10
 onnxruntime>=1.17

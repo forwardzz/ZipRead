@@ -10,12 +10,12 @@ import threading
 import time
 from pathlib import Path
 
-from quicktranslate.qt_compat import (
+from peekread.qt_compat import (
     QAbstractNativeEventFilter, QApplication, QByteArray, QLocalSocket, QMimeData, QTimer,
 )
-from quicktranslate.config_store import (
+from peekread.config_store import (
     APP_DIR, CHAT_HOTKEY_ID, FROZEN, HOTKEY_ID, SELECTION_HOTKEY_ID, SERVER_NAME,
-    SHOT_HOTKEY_ID, STARTUP_DIR, STARTUP_FILE,
+    LEGACY_STARTUP_FILE, SHOT_HOTKEY_ID, STARTUP_DIR, STARTUP_FILE,
     log,
 )
 
@@ -253,6 +253,21 @@ def set_autostart(enabled):
             pass
 
 
+def migrate_legacy_startup():
+    """把旧 QuickTranslate.vbs 迁成 PeekRead.vbs；新文件已存在时删旧文件。"""
+    if not LEGACY_STARTUP_FILE.exists():
+        return False
+    try:
+        if STARTUP_FILE.exists():
+            LEGACY_STARTUP_FILE.unlink()
+        else:
+            STARTUP_FILE.parent.mkdir(parents=True, exist_ok=True)
+            LEGACY_STARTUP_FILE.replace(STARTUP_FILE)
+    except OSError:
+        return False
+    return True
+
+
 # ---------------------------------------------------------------- 单实例
 
 def connect_existing():
@@ -308,7 +323,7 @@ def speak_word(text):
     with _TTS_LOCK:
         if _TTS_THREAD is None or not _TTS_THREAD.is_alive():
             _TTS_THREAD = threading.Thread(
-                target=_tts_worker, name="quicktranslate-tts", daemon=True)
+                target=_tts_worker, name="peekread-tts", daemon=True)
             _TTS_THREAD.start()
         _TTS_QUEUE.put(text)
     return True

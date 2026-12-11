@@ -12,7 +12,7 @@ Alt+Q → 输入「节流」→ 回车 → 等候选真正渲染（像素探测�
 1. 仅支持 Windows；脚本会 SetProcessDPIAware，坐标按 2880×1800 / 200% 缩放写死，
    换分辨率需改 WIN_RECT / CROP / CURSOR。
 2. 会移动真实鼠标并发送按键（SendInput）：录制期间不要动键鼠；
-   结束时会 taskkill 自己拉起的 VS Code 与 QuickTranslate 进程。
+   结束时会 taskkill 自己拉起的 VS Code 与 PeekRead 进程。
 3. 演示文案由本脚本写入 `_agent_tmp/demo_doc.txt`；抓帧落在 `_agent_tmp/demo_rec_v2/`，
    属于临时产物，用完可删。
 4. 依赖：Pillow、本仓库 .venv（PyQt6）；VS Code 需装在默认路径。
@@ -259,7 +259,7 @@ def force_foreground(hwnd):
 
 
 def popup_rect():
-    h = find_window("quicktranslate")
+    h = find_window("peekread")
     if not h or not user32.IsWindowVisible(h):
         return None
     return rect_of(h)
@@ -303,7 +303,7 @@ def main():
     if data.exists():
         shutil.rmtree(data, ignore_errors=True)
     data.mkdir()
-    appdata = Path(os.environ["APPDATA"]) / "QuickTranslate"
+    appdata = Path(os.environ["APPDATA"]) / "PeekRead"
     if (appdata / "config.json").exists():
         shutil.copy(appdata / "config.json", data / "config.json")
 

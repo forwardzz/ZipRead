@@ -6,13 +6,13 @@
 
 import pytest
 
-from quicktranslate.qt_compat import QColor, QFont, QImage, QPainter, QRect
-from quicktranslate.shot.shot_types import NoTextError, OcrLine, RegionTooLargeError, ShotError
+from peekread.qt_compat import QColor, QFont, QImage, QPainter, QRect
+from peekread.shot.shot_types import NoTextError, OcrLine, RegionTooLargeError, ShotError
 
-import quicktranslate.llm as llm
-import quicktranslate.ocr.ocr_winrt as ocr_winrt
-import quicktranslate.shot.screenshot_capture as screenshot_capture
-import quicktranslate.shot.shot_pipeline as shot_pipeline
+import peekread.llm as llm
+import peekread.ocr.ocr_winrt as ocr_winrt
+import peekread.shot.screenshot_capture as screenshot_capture
+import peekread.shot.shot_pipeline as shot_pipeline
 
 try:  # PyQt6 主线
     from PyQt6.QtGui import QFontDatabase
@@ -179,8 +179,8 @@ def test_build_result_file_list_prefers_en2zh():
     """文件名列表只有少量中文，不能被判成中译英。"""
     lines = [
         make_line("名称", 0, 0),
-        make_line("QuickTranslate.exe", 0, 24),
-        make_line("quick-translate-2.0.0-src.zip", 0, 48),
+        make_line("PeekRead.exe", 0, 24),
+        make_line("peekread-2.0.0-src.zip", 0, 48),
     ]
     result = shot_pipeline.build_result(make_image(), lines)
     assert result.direction == "en2zh"
@@ -206,7 +206,7 @@ def test_translate_lines_aligned_json(data_dir, monkeypatch):
 
 def test_translate_lines_replaces_model_meta_commentary(data_dir, monkeypatch):
     """模型把“原文似乎被截断/以下是译文”塞进数组时，不能盖到原文上。"""
-    source = "Saw quick-translate on GitHub"
+    source = "Saw PeekRead on GitHub"
 
     def fake_chat(cfg, messages, max_tokens, timeout=None):
         return "[\"你好。\", \"The text appears to be truncated. Based on what's given, here's the translation: /ldnru\"]"

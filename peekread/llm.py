@@ -10,8 +10,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
-import quicktranslate.config_store as config_store
-from quicktranslate.config_store import translate_cache_key
+import peekread.config_store as config_store
+from peekread.config_store import translate_cache_key
 
 # ---------------------------------------------------------------- 提示词层（G1）
 # 方向 × 领域 组合成 system prompt，避免以后每个领域复制一段提示词。

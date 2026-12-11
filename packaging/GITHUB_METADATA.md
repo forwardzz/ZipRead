@@ -43,6 +43,6 @@ chinese-english
 
 - [ ] About → Description 已粘贴英文描述
 - [ ] Topics 恰好 7 个，拼写为 `chinese-english`（连字符，不是下划线）
-- [ ] Settings → Social preview 已上传 `assets/social-preview.png`，预览裁切后「快译」与右侧候选窗都完整
+- [ ] Settings → Social preview 已上传 `assets/social-preview.png`，预览裁切后「PeekRead」与右侧候选窗都完整
 - [ ] 仓库首页 README 顶部语言切换可跳转，英文页能跳回中文
 - [ ] Releases 至少有一个 tag（v1.3.0 起），否则徽章显示 “no release”

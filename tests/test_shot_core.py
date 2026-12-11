@@ -6,13 +6,13 @@
 
 import pytest
 
-from qt_compat import QColor, QFont, QImage, QPainter, QRect
-from shot_types import NoTextError, OcrLine, RegionTooLargeError, ShotError
+from quicktranslate.qt_compat import QColor, QFont, QImage, QPainter, QRect
+from quicktranslate.shot.shot_types import NoTextError, OcrLine, RegionTooLargeError, ShotError
 
-import llm
-import ocr_winrt
-import screenshot_capture
-import shot_pipeline
+import quicktranslate.llm as llm
+import quicktranslate.ocr.ocr_winrt as ocr_winrt
+import quicktranslate.shot.screenshot_capture as screenshot_capture
+import quicktranslate.shot.shot_pipeline as shot_pipeline
 
 try:  # PyQt6 主线
     from PyQt6.QtGui import QFontDatabase

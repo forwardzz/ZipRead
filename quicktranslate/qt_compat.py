@@ -16,7 +16,7 @@ try:  # Qt 6 / PyQt6：v2.0 主线
         QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
         QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
         QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea, QPlainTextEdit,
-        QStackedWidget,
+        QStackedWidget, QSizeGrip,
     )
     QT6 = True
 except ImportError:  # Qt 5 / PyQt5：兼容旧环境
@@ -33,7 +33,7 @@ except ImportError:  # Qt 5 / PyQt5：兼容旧环境
         QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QToolButton, QSystemTrayIcon, QMenu,
         QAction, QDialog, QFormLayout, QComboBox, QMessageBox, QTextBrowser, QSizePolicy,
         QGraphicsDropShadowEffect, QSpinBox, QCheckBox, QScrollArea, QPlainTextEdit,
-        QStackedWidget,
+        QStackedWidget, QSizeGrip,
     )
     QT6 = False
 
@@ -77,6 +77,9 @@ if QT6:
     TRAY_WARNING = QSystemTrayIcon.MessageIcon.Warning
     EVENT_KEY_PRESS = QEvent.Type.KeyPress
     EVENT_WINDOW_DEACTIVATE = QEvent.Type.WindowDeactivate
+    EVENT_MOUSE_PRESS = QEvent.Type.MouseButtonPress
+    EVENT_MOUSE_MOVE = QEvent.Type.MouseMove
+    EVENT_MOUSE_RELEASE = QEvent.Type.MouseButtonRelease
     POLICY_FIXED = QSizePolicy.Policy.Fixed
     POLICY_EXPANDING = QSizePolicy.Policy.Expanding
     PALETTE_WINDOW = QPalette.ColorRole.Window
@@ -105,6 +108,9 @@ else:
     TRAY_WARNING = getattr(QSystemTrayIcon, "Warning")
     EVENT_KEY_PRESS = getattr(QEvent, "KeyPress")
     EVENT_WINDOW_DEACTIVATE = getattr(QEvent, "WindowDeactivate")
+    EVENT_MOUSE_PRESS = getattr(QEvent, "MouseButtonPress")
+    EVENT_MOUSE_MOVE = getattr(QEvent, "MouseMove")
+    EVENT_MOUSE_RELEASE = getattr(QEvent, "MouseButtonRelease")
     POLICY_FIXED = getattr(QSizePolicy, "Fixed")
     POLICY_EXPANDING = getattr(QSizePolicy, "Expanding")
     PALETTE_WINDOW = getattr(QPalette, "Window")

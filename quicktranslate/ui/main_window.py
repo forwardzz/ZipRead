@@ -10,10 +10,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import config_store
-import win_platform
-import workers
-from qt_compat import (
+import quicktranslate.config_store as config_store
+import quicktranslate.win_platform as win_platform
+import quicktranslate.workers as workers
+from quicktranslate.qt_compat import (
     ANTIALIASING, DIALOG_ACCEPTED, EVENT_KEY_PRESS, EVENT_WINDOW_DEACTIVATE,
     FONT_WEIGHT_BOLD, QAction, QApplication, QColor, QCursor, QFont, QFrame,
     QGraphicsDropShadowEffect, QHBoxLayout, QIcon, QLabel, QListWidget, QListWidgetItem,
@@ -21,27 +21,28 @@ from qt_compat import (
     QSystemTrayIcon, QTextBrowser, QTimer, QToolButton, QVBoxLayout, QWidget, Qt,
     QFontMetrics, TRAY_DOUBLE_CLICK, TRAY_INFORMATION, TRAY_TRIGGER,
 )
-from config_store import (
-    APP_NAME, BASE_DIR, PROVIDER_PRESETS, SELECTION_HOTKEY_ID, SHOT_HOTKEY_ID,
+from quicktranslate.config_store import (
+    APP_NAME, BASE_DIR, CHAT_HOTKEY_ID, PROVIDER_PRESETS, SELECTION_HOTKEY_ID, SHOT_HOTKEY_ID,
     WINDOW_W, append_history,
     clear_history, get_cached_detail, load_detail_cache, load_history, log, migrate_models,
     normalize_models, save_detail_cache,
 )
-from llm import DOMAINS, is_translatable, parse_domain_prefix
-from theme import (
+from quicktranslate.llm import DOMAINS, is_translatable, parse_domain_prefix
+from quicktranslate.theme import (
     app_palette, detail_qss, main_qss, popup_qss, resolve_dark, theme_colors, toast_color,
 )
-from win_platform import (
+from quicktranslate.win_platform import (
     HotkeyFilter, autostart_enabled, restore_clipboard, set_autostart,
 )
-from workers import DetailWorker
-from ui_utils import _event_global_pos, build_detail_html
-from widgets import ModelPopup, SmartLineEdit
-from dialogs import HistoryDialog, SettingsDialog
-from shot_controller import (
+from quicktranslate.workers import DetailWorker
+from quicktranslate.ui.ui_utils import _event_global_pos, build_detail_html
+from quicktranslate.ui.widgets import ModelPopup, SmartLineEdit
+from quicktranslate.ui.dialogs import HistoryDialog, SettingsDialog
+from quicktranslate.ui.chat_window import ChatWindow
+from quicktranslate.ui.shot_controller import (
     SHOT_AUTO_DELAY_MS, ShotController, logical_anchor as _logical_anchor,
 )
-from shot_overlay import ScreenshotOverlay
+from quicktranslate.ui.shot_overlay import ScreenshotOverlay
 
 
 class MainWindow(QWidget):
@@ -67,6 +68,9 @@ class MainWindow(QWidget):
         self._hotkey_retry = 0
         self._active_selection_hotkey = self.cfg.get("hotkey_selection", "Alt+W")
         self._selection_hotkey_ok = False
+        self._active_chat_hotkey = self.cfg.get("hotkey_chat", "Alt+C")
+        self._chat_hotkey_ok = False
+        self._chat_window = None
         self._shot = ShotController(
             self,
             overlay_factory=lambda: ScreenshotOverlay,
@@ -224,6 +228,8 @@ class MainWindow(QWidget):
             self.tray.setIcon(icon)
         if getattr(self, "_model_popup", None) is not None:
             self._model_popup.setStyleSheet(popup_qss(t))
+        if getattr(self, "_chat_window", None) is not None:
+            self._chat_window.apply_theme(self._dark, self.cfg)
         self._update_hint()
 
     def _model_entries(self):
@@ -362,6 +368,10 @@ class MainWindow(QWidget):
         act_shot.triggered.connect(lambda: QTimer.singleShot(120, self.start_shot))
         self.act_shot = act_shot
         menu.addAction(act_shot)
+        act_chat = QAction("对话助手（%s）" % self._active_chat_hotkey, self)
+        act_chat.triggered.connect(self.toggle_chat)
+        self.act_chat = act_chat
+        menu.addAction(act_chat)
         menu.addSeparator()
         act_history = QAction("历史记录…", self)
         act_history.triggered.connect(self.open_history)
@@ -425,13 +435,53 @@ class MainWindow(QWidget):
                 QTimer.singleShot(3000, self._retry_hotkey)
         self._register_selection_hotkey()
         self._register_shot_hotkey()
+        self._register_chat_hotkey()
         if not hasattr(self, "_filter"):
             self._filter = HotkeyFilter(self.toggle_window,
                                         self.selection_translate,
                                         self.apply_theme,
-                                        shot_callback=self.start_shot)
+                                        shot_callback=self.start_shot,
+                                        chat_callback=self.toggle_chat)
             QApplication.instance().installNativeEventFilter(self._filter)
         self._update_tray_tooltip()
+
+    def _register_chat_hotkey(self):
+        self._active_chat_hotkey = self.cfg.get("hotkey_chat") or "Alt+C"
+        self._chat_hotkey_ok = False
+        try:
+            want = win_platform.parse_hotkey(self._active_chat_hotkey)
+        except Exception as e:
+            log("对话热键格式无效：%s（%s）" % (self._active_chat_hotkey, e))
+            return
+        taken = set()
+        for combo in (self._active_hotkey, self._active_selection_hotkey, self._active_shot_hotkey):
+            try:
+                taken.add(win_platform.parse_hotkey(combo))
+            except Exception:
+                pass
+        if want in taken:
+            win_platform.unregister_hotkey(CHAT_HOTKEY_ID)
+            log("对话热键与其它热键冲突，跳过注册：%s" % self._active_chat_hotkey)
+            return
+        try:
+            if win_platform.register_hotkey(self._active_chat_hotkey, CHAT_HOTKEY_ID):
+                self._chat_hotkey_ok = True
+        except Exception as e:
+            log("对话热键注册异常 %s：%s" % (self._active_chat_hotkey, e))
+        if self._chat_hotkey_ok:
+            log("对话热键已注册：%s" % self._active_chat_hotkey)
+        else:
+            log("对话热键注册失败：%s" % self._active_chat_hotkey)
+
+    def _ensure_chat_window(self):
+        if self._chat_window is None:
+            self._chat_window = ChatWindow(self)
+        return self._chat_window
+
+    def toggle_chat(self):
+        if self._modal_active():
+            return
+        self._ensure_chat_window().toggle_window()
 
     def _register_selection_hotkey(self):
         self._active_selection_hotkey = self.cfg.get("hotkey_selection", "Alt+W")
@@ -557,10 +607,17 @@ class MainWindow(QWidget):
         self._shot.register_hotkey()
 
     def start_shot(self):
+        chat_win = getattr(self, "_chat_window", None)
+        if (chat_win is not None and chat_win.isVisible()
+                and chat_win.isActiveWindow()):
+            chat_win.trigger_screenshot_inject()
+            return
         self._shot.start()
 
     def _on_shot_canceled(self):
         self._shot.on_canceled()
+        if self._chat_window is not None:
+            self._chat_window.notify_ocr_session_closed()
 
     def _on_shot_reselect(self):
         self._shot.on_reselect()
@@ -579,6 +636,8 @@ class MainWindow(QWidget):
 
     def _on_shot_card_closed(self):
         self._shot.on_card_closed()
+        if self._chat_window is not None:
+            self._chat_window.notify_ocr_session_closed()
 
     def retranslate_shot(self, direction=None):
         self._shot.retranslate(direction)
@@ -609,6 +668,8 @@ class MainWindow(QWidget):
             tip = "%s · %s 呼出" % (APP_NAME, suffix)
             if self._selection_hotkey_ok:
                 tip += " · %s 选中即译" % self._active_selection_hotkey
+            if self._chat_hotkey_ok:
+                tip += " · %s 对话助手" % self._active_chat_hotkey
             self.tray.setToolTip(tip)
         if hasattr(self, "act_open"):
             label = self._active_hotkey if self._hotkey_ok else "热键不可用"
@@ -616,6 +677,9 @@ class MainWindow(QWidget):
         if hasattr(self, "act_shot"):
             shot = self._active_shot_hotkey if self._shot_hotkey_ok else "热键不可用"
             self.act_shot.setText("截图翻译（%s）" % shot)
+        if hasattr(self, "act_chat"):
+            chat_lbl = self._active_chat_hotkey if self._chat_hotkey_ok else "热键不可用"
+            self.act_chat.setText("对话助手（%s）" % chat_lbl)
 
     def _modal_active(self):
         return bool(self._modal_open or QApplication.activeModalWidget())
@@ -1370,12 +1434,20 @@ class MainWindow(QWidget):
             self._register_shot_hotkey()
             if not self._shot_hotkey_ok:
                 self._toast("截图热键注册失败：%s" % shot_combo, "#C0392B")
+        chat_combo = self.cfg.get("hotkey_chat", "Alt+C")
+        if chat_combo != self._active_chat_hotkey or not self._chat_hotkey_ok:
+            self._register_chat_hotkey()
+            if not self._chat_hotkey_ok:
+                self._toast("对话热键注册失败：%s" % chat_combo, "#C0392B")
         self._update_tray_tooltip()
         if self._model_popup is not None:
             self._model_popup.hide()
         self._update_model_button()
         self.apply_theme()
         self._shot.apply_theme(self.cfg, self._dark)
+        if self._chat_window is not None:
+            self._chat_window.apply_config(self.cfg)
+            self._chat_window.apply_theme(self._dark, self.cfg)
 
     def on_quit(self):
         # aboutToQuit 与托盘菜单都会触发，标志位保证只执行一次
@@ -1387,10 +1459,20 @@ class MainWindow(QWidget):
             win_platform.unregister_hotkey(SHOT_HOTKEY_ID)
         except Exception:
             pass
+        try:
+            win_platform.unregister_hotkey(CHAT_HOTKEY_ID)
+        except Exception:
+            pass
         if hasattr(self, "tray"):
             self.tray.hide()
+        if self._chat_window is not None:
+            try:
+                self._chat_window.hide()
+            except Exception:
+                pass
         shot_workers = self._shot.shutdown()
-        workers = list(self._workers) + list(self._detail_workers) + shot_workers
+        chat_workers = self._chat_window.shutdown() if self._chat_window is not None else []
+        workers = list(self._workers) + list(self._detail_workers) + shot_workers + chat_workers
         for worker in workers:
             try:
                 worker.wait(250)

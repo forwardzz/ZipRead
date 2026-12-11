@@ -3,12 +3,12 @@
 
 import pytest
 
-from qt_compat import QImage, QRect
+from quicktranslate.qt_compat import QImage, QRect
 
-import ocr_engine
-import ocr_rapid
-import ocr_winrt
-from shot_types import OcrError, OcrLine, OcrUnavailableError
+import quicktranslate.ocr.ocr_engine as ocr_engine
+import quicktranslate.ocr.ocr_rapid as ocr_rapid
+import quicktranslate.ocr.ocr_winrt as ocr_winrt
+from quicktranslate.shot.shot_types import OcrError, OcrLine, OcrUnavailableError
 
 
 def _line(text="x"):
@@ -187,7 +187,8 @@ def test_model_dir_env_override(monkeypatch):
 def test_model_dir_prefers_repo_assets(monkeypatch, tmp_path):
     monkeypatch.delenv("QT_OCR_MODEL_DIR", raising=False)
     monkeypatch.delattr(ocr_rapid.sys, "frozen", raising=False)
-    fake = tmp_path / "ocr_rapid.py"
+    fake = tmp_path / "quicktranslate" / "ocr" / "ocr_rapid.py"
+    fake.parent.mkdir(parents=True, exist_ok=True)
     fake.write_text("", encoding="utf-8")
     assets = tmp_path / "assets" / "ocr_models"
     assets.mkdir(parents=True)
@@ -196,11 +197,12 @@ def test_model_dir_prefers_repo_assets(monkeypatch, tmp_path):
 
 
 def test_model_dir_falls_back_to_data_dir(monkeypatch, tmp_path):
-    import config_store
+    import quicktranslate.config_store as config_store
 
     monkeypatch.delenv("QT_OCR_MODEL_DIR", raising=False)
     monkeypatch.delattr(ocr_rapid.sys, "frozen", raising=False)
-    fake = tmp_path / "ocr_rapid.py"
+    fake = tmp_path / "quicktranslate" / "ocr" / "ocr_rapid.py"
+    fake.parent.mkdir(parents=True, exist_ok=True)
     fake.write_text("", encoding="utf-8")
     monkeypatch.setattr(ocr_rapid, "__file__", str(fake))
     monkeypatch.setattr(config_store, "DATA_DIR", tmp_path / "data")

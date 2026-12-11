@@ -23,13 +23,14 @@ import pytest  # noqa: E402
 @pytest.fixture()
 def data_dir(tmp_path, monkeypatch):
     """每个用例独立的配置/历史/缓存目录。"""
-    import config_store
+    import quicktranslate.config_store as config_store
     import qt
 
     paths = {
         "DATA_DIR": tmp_path,
         "CONFIG_PATH": tmp_path / "config.json",
         "HISTORY_PATH": tmp_path / "history.jsonl",
+        "CHAT_HISTORY_PATH": tmp_path / "chat_history.jsonl",
         "CACHE_PATH": tmp_path / "detail_cache.json",
         "TRANSLATE_CACHE_PATH": tmp_path / "translate_cache.json",
         "SHOT_CACHE_PATH": tmp_path / "shot_cache.json",
@@ -45,7 +46,7 @@ def data_dir(tmp_path, monkeypatch):
 @pytest.fixture()
 def fake_chat(monkeypatch):
     """替换网络请求，返回固定候选文本并记录调用。"""
-    import llm
+    import quicktranslate.llm as llm
     import qt
 
     calls = []

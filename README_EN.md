@@ -42,6 +42,14 @@ Compare it with `SHA256SUMS.txt` from the same release.
 - Tray menu: open, search history, settings, run at startup, quit. Single instance.
 - CLI: `python qt.py 刚度` prints results; `python qt.py --copy 苹果` translates and copies to the clipboard.
 
+## LLM Chat (`Alt+C`) & OCR-Free Screenshot Injection
+
+Press `Alt+C` (configurable via `hotkey_chat` in Advanced settings) to toggle a standalone multimodal chat window, defaulting to OpenCode Go API's `deepseek-v4.1-flash` (when the chat API key is left blank, it automatically reuses the OpenCode key and `x-opencode-session` configured on the primary or fallback provider).
+
+- **OCR-free screenshot injection**: While the chat window is active, pressing `Alt+S` (or clicking the `📷 截图` button in the composer) hides the chat window briefly, lets you drag a region on the frozen screen overlay, and **skips the 1-second delay and local OCR**, injecting the cropped in-memory image directly into the chat attachment strip (`Ctrl+V` image paste is also supported).
+- **Retained OCR screenshot translation**: A dedicated `🔍 截图翻译` button remains in the chat composer to launch the OCR translation card manually without injecting into chat; when the chat window is inactive or hidden, `Alt+S` continues to perform normal OCR screenshot translation.
+- **Privacy & persistence**: Text chat history is saved to `%APPDATA%\QuickTranslate\chat_history.jsonl`, while screenshots stay strictly in memory and are never written to disk.
+
 ## Screenshot translation (`Alt+S`)
 
 Press `Alt+S` to freeze the screen, drag a box over the text, and release; the red frame locks and, after the selection stays unchanged for 1 second, the area is OCR'd and translated line by line (click empty space to reselect). Reselecting collapses the old card into a compact waiting state instead of leaving the previous large-selection result on screen; when OCR line boxes overlap heavily only one translation is drawn, and model self-talk such as "here's the translation" is replaced with the original text. The result card defaults to the original screenshot as a backdrop and replaces each OCR line with its translation, preserving table/dashboard layouts; long translations expand into the next cell on the same row instead of stacking vertically. **A normal result uses exactly the selection size** (limited to the available screen area), and is placed right/below/left/above without covering the selection; when none of the four sides can hold it, the card covers the selection in place instead of shrinking the content. Waiting and error states collapse to a compact card. The title and the Text/Original, `⇄` direction, Copy, Retranslate, and Close controls live in a separate toolbar outside the content; the toolbar has no fill, only an accent-colored outline, follows the card, and tries below → above → right → left. Drag from the content area (the whole original view, or empty space in text view). Text view scrolls inside the card when needed; Copy still yields the full text. `Esc` closes the card, toolbar, and frame; original mode copies the full translation, text mode copies the tab-separated table text. The bottom "recognizing…" hint is cleared once translation finishes or fails, and `Tab` toggles between the translation overlay and the untouched screenshot (the toolbar Text/Original switch remains for the table view).
@@ -80,7 +88,7 @@ On first launch without a key, the settings window opens automatically; you can 
 - API key, base URL, model
 - Changes apply immediately; config is written to `%APPDATA%\QuickTranslate\config.json`
 
-Environment variables override the config (highest priority): `QT_API_KEY`, `QT_PROVIDER`, `QT_BASE_URL`, `QT_MODEL`, `QT_TIMEOUT`.
+Environment variables override the config (highest priority): `QT_API_KEY`, `QT_PROVIDER`, `QT_BASE_URL`, `QT_MODEL`, `QT_TIMEOUT` (and `QT_CHAT_API_KEY`, `QT_CHAT_BASE_URL`, `QT_CHAT_MODEL` for chat).
 
 ## Shortcuts
 
@@ -88,7 +96,8 @@ Environment variables override the config (highest priority): `QT_API_KEY`, `QT_
 | --- | --- |
 | `Alt+Q` | Show / hide |
 | `Alt+W` | Translate selection (configurable via `hotkey_selection`) |
-| `Alt+S` | Screenshot translation: drag a box, OCR and translate (configurable via `hotkey_screenshot`) |
+| `Alt+S` | Screenshot translation (injects cropped image into chat when the chat window is active; configurable via `hotkey_screenshot`) |
+| `Alt+C` | Toggle LLM chat window (configurable via `hotkey_chat`) |
 | `Tab` | Screenshot translation: toggle translation overlay / original screenshot |
 | `Enter` | Unchanged input: copy selection and hide; changed input: translate again |
 | `Ctrl+Enter` | Force a new translation |
@@ -102,8 +111,9 @@ Environment variables override the config (highest priority): `QT_API_KEY`, `QT_
 
 Everything lives in `%APPDATA%\QuickTranslate\`:
 
-- `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), model list (`models`), screenshot OCR (`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`)
+- `config.json`: provider, key, model, hotkeys (`hotkey` / `hotkey_selection` / `hotkey_chat`), appearance (`system`/`light`/`dark`), timeout, candidate count, startup, fallback provider (`fallback`), chat config (`chat`), model list (`models`), screenshot OCR (`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`)
 - `history.jsonl`: search history, one entry per line, 500 max; compacted by query once over 256 KB
+- `chat_history.jsonl`: text-only chat history (screenshot counts only; images never touch disk)
 - `detail_cache.json`: detail cache, 24-hour expiry
 - `app.log`: error log (exceptions only, never the key)
 
@@ -172,7 +182,11 @@ Packaging flags live in `QuickTranslate.spec`, which excludes unused Qt modules 
 
 ```
 quick-translate/
-├─ qt.py                 # app (GUI + translation + details + CLI)
+├─ qt.py                 # single entry (GUI + CLI; facade still exports qt.<name>)
+├─ quicktranslate/       # implementation package: app/config_store/llm/theme/win_platform/workers/qt_compat
+│  ├─ ui/                # main window, settings, widgets, chat, shot card/controller
+│  ├─ shot/              # capture, layout and OCR pipeline
+│  └─ ocr/               # OCR dispatcher, RapidOCR, WinRT OCR
 ├─ QuickTranslate.spec   # PyInstaller recipe
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop manifests and release notes

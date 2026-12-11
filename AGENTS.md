@@ -15,15 +15,19 @@ OpenAI 兼容端点；无后端、无遥测，配置与历史只留在本机。
 
 - `qt.py` 只是 facade：实现全在下面各模块，再统一 re-export 成 `qt.<name>`。
   测试按 `qt.<name>` 断言；新增公开符号要同步加进 `qt.py` 的导入清单。
-- 入口/CLI：`app.py`；配置、DPAPI、历史、缓存：`config_store.py`；提示词、HTTP、
-  候选解析、翻译缓存：`llm.py`；剪贴板/热键/自启动/TTS：`win_platform.py`；
-  主题/QSS：`theme.py`；主窗/设置/控件/线程：`main_window.py`、`dialogs.py`、
-  `widgets.py`、`workers.py`、`ui_utils.py`。
-- 截图翻译链：`screenshot_capture.py`（GDI 截屏 + 框选）→ `ocr_winrt.py`（本地 OCR）
-  → `shot_pipeline.py`（QThread 流水线）→ `shot_window.py`（结果卡片）。截图和 OCR
+- 入口：`qt.py`（facade + CLI/GUI）；CLI/GUI 逻辑：`quicktranslate/app.py`。
+  配置、DPAPI、历史、缓存：`quicktranslate/config_store.py`；提示词、HTTP、候选解析、
+  翻译缓存：`quicktranslate/llm.py`；剪贴板/热键/自启动/TTS：`quicktranslate/win_platform.py`；
+  主题/QSS：`quicktranslate/theme.py`；主窗/设置/控件/线程：
+  `quicktranslate/ui/main_window.py`、`quicktranslate/ui/dialogs.py`、
+  `quicktranslate/ui/widgets.py`、`quicktranslate/workers.py`、`quicktranslate/ui/ui_utils.py`。
+- 截图翻译链：`quicktranslate/shot/screenshot_capture.py`（GDI 截屏 + 框选）→
+  `quicktranslate/ocr/ocr_winrt.py`（本地 OCR）→ `quicktranslate/shot/shot_pipeline.py`
+  （QThread 流水线）→ `quicktranslate/ui/shot_window.py`（结果卡片）。截图和 OCR
   全程在内存，不落盘；只有识别出的文本会发给所配端点。
-- 网络请求和 OCR 必须放在 `workers.py` / `shot_pipeline.py` 的 QThread 里，UI 线程不阻塞。
-- 颜色、QSS、深色判断集中在 `theme.py`；新控件不要写死颜色值。
+- 网络请求和 OCR 必须放在 `quicktranslate/workers.py` / `quicktranslate/shot/shot_pipeline.py`
+  的 QThread 里，UI 线程不阻塞。
+- 颜色、QSS、深色判断集中在 `quicktranslate/theme.py`；新控件不要写死颜色值。
 
 ## 常用命令
 
@@ -52,7 +56,7 @@ GUI 测试走 offscreen：`conftest.py` 已设置 `QT_QPA_PLATFORM=offscreen`；
 - 现状：`tests/test_shot_capture.py` 直接 `import PyQt5`，所以 `.venv6`（PyQt6）
   跑全量会在收集期失败。全量以 `.venv` 为准；改动该文件时顺手换成 `qt_compat`
   （CI 只装 PyQt6，提交前必须能过）。
-- 当前没有 lint / formatter 配置；CI 只做 `python -m compileall -q qt.py` + pytest，
+- 当前没有 lint / formatter 配置；CI 只做 `python -m compileall -q qt.py quicktranslate` + pytest，
   不要擅自引入新的格式化工具。
 
 ## 配置与数据

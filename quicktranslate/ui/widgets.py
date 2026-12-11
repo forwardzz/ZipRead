@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """自定义控件：输入框与模型弹层。"""
 
-from qt_compat import (
+from quicktranslate.qt_compat import (
     POLICY_EXPANDING, POLICY_FIXED, QApplication, QHBoxLayout, QLineEdit, QPoint,
     QPushButton, QTimer, QVBoxLayout, QWidget, Qt,
 )
-from theme import popup_qss, theme_colors
+from quicktranslate.theme import popup_qss, theme_colors
 
 # ---------------------------------------------------------------- 控件
 

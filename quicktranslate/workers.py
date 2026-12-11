@@ -4,9 +4,9 @@
 import copy
 import threading
 
-from qt_compat import QThread, pyqtSignal
-from llm import chat, fetch_detail, translate_text
-from shot_types import ShotCanceledError, ShotError, ShotResult
+from quicktranslate.qt_compat import QThread, pyqtSignal
+from quicktranslate.llm import ChatCanceledError, chat, chat_stream, fetch_detail, translate_text
+from quicktranslate.shot.shot_types import ShotCanceledError, ShotError, ShotResult
 
 
 def _snapshot_cfg(cfg):
@@ -86,10 +86,10 @@ class ShotWorker(QThread):
 
     def _run_translate_only(self):
         """重译：已有 OCR 行，只调翻译（保留原图、段落分组和引擎信息）。"""
-        from shot_pipeline import (
+        from quicktranslate.shot.shot_pipeline import (
             _detect_direction, build_result, compose_text, group_paragraphs, translate_texts,
         )
-        from qt_compat import QImage
+        from quicktranslate.qt_compat import QImage
 
         image = self.image if self.image is not None else QImage()
         if self._paragraphs is not None:
@@ -134,8 +134,8 @@ class ShotWorker(QThread):
 
     def _ocr_only_result(self):
         """翻译失败时重跑一次纯 OCR，保住可重译的原文。"""
-        from ocr_engine import recognize
-        from shot_pipeline import build_result
+        from quicktranslate.ocr.ocr_engine import recognize
+        from quicktranslate.shot.shot_pipeline import build_result
 
         lines, engine = recognize(self.image, self.cfg)
         return build_result(self.image, lines, engine=engine)
@@ -165,7 +165,7 @@ class ShotWorker(QThread):
                 return
 
             if self.image is not None:
-                from shot_pipeline import run_shot
+                from quicktranslate.shot.shot_pipeline import run_shot
                 try:
                     try:
                         result = run_shot(
@@ -214,13 +214,68 @@ class TestWorker(QThread):
     done = pyqtSignal(str)
     fail = pyqtSignal(str)
 
-    def __init__(self, cfg):
+    def __init__(self, cfg, use_chat=False):
         super().__init__()
         self.cfg = _snapshot_cfg(cfg)
+        self.use_chat = bool(use_chat)
 
     def run(self):
         try:
-            self.done.emit(chat(self.cfg, [{"role": "user", "content": "只回复 OK"}],
-                                max_tokens=8, timeout=12))
+            messages = [{"role": "user", "content": "只回复 OK"}]
+            if self.use_chat:
+                self.done.emit(chat_stream(self.cfg, messages, max_tokens=16, timeout=12))
+            else:
+                self.done.emit(chat(self.cfg, messages, max_tokens=8, timeout=12))
         except Exception as e:
+            self.fail.emit(str(e))
+
+
+class ChatWorker(QThread):
+    """流式多模态对话后台线程，支持中途取消。"""
+
+    delta = pyqtSignal(str)
+    done = pyqtSignal(str)
+    fail = pyqtSignal(str)
+    canceled = pyqtSignal()
+
+    def __init__(self, cfg, messages, max_tokens=None, timeout=None, session_id=""):
+        super().__init__()
+        self.cfg = _snapshot_cfg(cfg)
+        self.messages = list(messages or [])
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+        self.session_id = str(session_id or "")
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        self._cancel_event.set()
+
+    def is_canceled(self):
+        return self._cancel_event.is_set()
+
+    def _on_delta(self, chunk):
+        if not self.is_canceled() and chunk:
+            self.delta.emit(chunk)
+
+    def run(self):
+        try:
+            full = chat_stream(
+                self.cfg,
+                self.messages,
+                max_tokens=self.max_tokens,
+                timeout=self.timeout,
+                cancel_event=self._cancel_event,
+                on_delta=self._on_delta,
+                session_id=self.session_id,
+            )
+            if self.is_canceled():
+                self.canceled.emit()
+                return
+            self.done.emit(full)
+        except ChatCanceledError:
+            self.canceled.emit()
+        except Exception as e:
+            if self.is_canceled():
+                self.canceled.emit()
+                return
             self.fail.emit(str(e))

@@ -3,12 +3,12 @@
 
 import pytest
 
-from qt_compat import QImage, QRect
+from quicktranslate.qt_compat import QImage, QRect
 
-import main_window
-import ocr_winrt
-import shot_pipeline
-from shot_types import OcrLine, RegionTooLargeError
+import quicktranslate.ui.main_window as main_window
+import quicktranslate.ocr.ocr_winrt as ocr_winrt
+import quicktranslate.shot.shot_pipeline as shot_pipeline
+from quicktranslate.shot.shot_types import OcrLine, RegionTooLargeError
 
 
 def _img(w=100, h=100):
@@ -28,7 +28,7 @@ def test_logical_anchor_handles_invalid_scale(qapp):
 
 
 def test_overlay_maps_widget_rect_to_frozen_pixels(qapp):
-    from shot_overlay import ScreenshotOverlay
+    from quicktranslate.ui.shot_overlay import ScreenshotOverlay
 
     frozen = _img(2000, 1200)
     overlay = ScreenshotOverlay(frozen)

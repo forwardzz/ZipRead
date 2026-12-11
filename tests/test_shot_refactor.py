@@ -5,20 +5,20 @@ import threading
 
 import pytest
 
-import llm
-import main_window
-import ocr_engine
+import quicktranslate.llm as llm
+import quicktranslate.ui.main_window as main_window
+import quicktranslate.ocr.ocr_engine as ocr_engine
 import qt
-import screenshot_capture
-import shot_layout
-import shot_pipeline
-import shot_window
-import win_platform
-import workers
-from qt_compat import QColor, QImage, QObject, QPoint, QRect, pyqtSignal
-from shot_overlay import ScreenshotOverlay
-from shot_types import NoTextError, OcrLine, ShotCanceledError, ShotResult
-from shot_window import ShotCard
+import quicktranslate.shot.screenshot_capture as screenshot_capture
+import quicktranslate.shot.shot_layout as shot_layout
+import quicktranslate.shot.shot_pipeline as shot_pipeline
+import quicktranslate.ui.shot_window as shot_window
+import quicktranslate.win_platform as win_platform
+import quicktranslate.workers as workers
+from quicktranslate.qt_compat import QColor, QImage, QObject, QPoint, QRect, pyqtSignal
+from quicktranslate.ui.shot_overlay import ScreenshotOverlay
+from quicktranslate.shot.shot_types import NoTextError, OcrLine, ShotCanceledError, ShotResult
+from quicktranslate.ui.shot_window import ShotCard
 
 try:
     _FMT_RGB32 = QImage.Format.Format_RGB32
@@ -308,12 +308,12 @@ def _key_event(key, autorep=False):
         from PyQt5.QtCore import QEvent
         from PyQt5.QtGui import QKeyEvent
         ev_type = QEvent.KeyPress
-    from qt_compat import Qt
+    from quicktranslate.qt_compat import Qt
     return QKeyEvent(ev_type, key, Qt.NoModifier, "", autorep)
 
 
 def test_long_press_tab_autorepeat_ignored_on_overlay_and_card(qapp):
-    from qt_compat import QApplication, Qt
+    from quicktranslate.qt_compat import QApplication, Qt
 
     # 1. ScreenshotOverlay：长按 Tab 自动连发不重复触发 original_toggled
     overlay = ScreenshotOverlay(_img(300, 200))
@@ -387,7 +387,7 @@ def test_retranslate_keep_size_preserves_content_and_same_text_keeps_overlay(qap
 def test_shot_cache_isolated_and_includes_domain(data_dir, monkeypatch):
     import json
     import time
-    import config_store
+    import quicktranslate.config_store as config_store
 
     # 预先写入一条 3 天前的普通翻译缓存，不应被截图缓存的 24h TTL 删掉
     old_ts = time.time() - 3 * 86400
@@ -443,7 +443,7 @@ def test_parse_json_array_handles_trailing_brackets_and_scalars():
 
 
 def test_translate_lines_cancel_mid_fallback_does_not_raise(data_dir, monkeypatch):
-    import config_store
+    import quicktranslate.config_store as config_store
 
     ev = threading.Event()
 
@@ -596,3 +596,122 @@ def test_shot_worker_translate_only_resolves_direction(qapp, monkeypatch):
     worker.done.connect(got.append)
     worker.run()
     assert got and got[0].direction == "en2zh"
+
+
+def test_shot_on_done_repositions_existing_card_on_reselect_and_keeps_pos_on_retranslate(
+        win, qapp, monkeypatch):
+    # 1. card 由 show_error_card 在 anchor=None 时创建（_placed == False），
+    #    随后框选新区域完成时必须调用一次 place_near(new_anchor)。
+    win._shot.anchor = None
+    card = win._shot.show_error_card("上次错误")
+    assert card._placed is False
+
+    placed_anchors = []
+    orig_place_near = card.place_near
+
+    def tracked_place_near(anchor):
+        placed_anchors.append(QRect(anchor))
+        return orig_place_near(anchor)
+
+    monkeypatch.setattr(card, "place_near", tracked_place_near)
+
+    anchor1 = QRect(320, 240, 260, 140)
+    win._shot.anchor = anchor1
+    win._shot.place_pending = True
+    win._shot.on_done(_result(translations=["首次成功"]))
+    assert placed_anchors == [anchor1]
+    assert card._placed is True
+    assert card._compact is False
+    assert card._anchor == anchor1
+    assert win._shot.place_pending is False
+
+    # 2. 卡片已有文本行且处于非紧凑态（was_compact == False），重选新区域时
+    #    同样必须且只调用一次 place_near(new_anchor)。
+    placed_anchors.clear()
+    anchor2 = QRect(480, 300, 280, 150)
+    win._shot.anchor = anchor2
+    win._shot.place_pending = True
+    win._shot.on_done(_result(translations=["重选结果"]))
+    assert placed_anchors == [anchor2]
+    assert card._anchor == anchor2
+    assert win._shot.place_pending is False
+
+    # 3. 用户拖动卡片后点击重译：保持原位，不触发 place_near。
+    placed_anchors.clear()
+    dragged_pos = card.pos() + QPoint(60, 45)
+    card.move(dragged_pos)
+    created = []
+
+    def make_worker(cfg, image=None, lines=None, direction="", force=False):
+        w = _ManualWorker(cfg, image=image, lines=lines, direction=direction, force=force)
+        created.append(w)
+        return w
+
+    monkeypatch.setattr(workers, "ShotWorker", make_worker)
+    win.retranslate_shot("zh2en")
+    assert len(created) == 1
+    created[0].done.emit(_result(translations=["hello"], direction="zh2en"))
+    assert placed_anchors == []
+    assert card.pos() == dragged_pos
+    card.close()
+
+
+def test_chunk_fallback_raises_nonfatal_llm_error_without_line_fallback(data_dir, monkeypatch):
+    import json
+
+    batch_sizes = []
+    each_line_called = []
+
+    def fake_chat(cfg, messages, max_tokens, timeout=None):
+        user = messages[1]["content"]
+        lines = json.loads(user)["lines"]
+        batch_sizes.append(len(lines))
+        if len(lines) > llm.SHOT_CHUNK_SIZE:
+            return '["bad"]'
+        raise llm.LLMError("请求过于频繁（429）")
+
+    def forbid_each_line(*args, **kwargs):
+        each_line_called.append(True)
+        raise AssertionError("分块返回非致命 LLMError 时不应降级逐行请求")
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    monkeypatch.setattr(llm, "_translate_each_line", forbid_each_line)
+    lines = ["line %d" % i for i in range(10)]
+    with pytest.raises(llm.LLMError, match="429"):
+        llm.translate_lines({"model": "m"}, lines, direction="en2zh")
+    assert batch_sizes == [10, 10, 8]
+    assert each_line_called == []
+
+
+def test_parse_json_array_skips_leading_invalid_arrays():
+    assert llm._parse_json_array('[]\n["a", "b"]') == ["a", "b"]
+    assert llm._parse_json_array('[[]]\n["c", "d"]') == ["c", "d"]
+    assert llm._parse_json_array('[{"k": 1}]\n["e", "f"]') == ["e", "f"]
+    assert llm._parse_json_array('[] [[]] [{"k": 1}]') is None
+
+
+def test_cancel_loading_restores_empty_no_text_card(qapp):
+    empty = ShotResult(image=_img(), lines=[], error="")
+    card = ShotCard(empty, {}, dark=True)
+    assert "未识别到文字" in card.status_label.text()
+    assert not card.status_label.isHidden()
+
+    card.show_loading("等待选区稳定…")
+    assert card._loading is True
+    assert "等待选区稳定" in card.status_label.text()
+
+    card.cancel_loading()
+    assert card._loading is False
+    assert "未识别到文字" in card.status_label.text()
+    assert not card.status_label.isHidden()
+    assert card.retry_btn.isEnabled() is False
+    assert card.copy_btn.isEnabled() is False
+    assert card.dir_btn.isEnabled() is False
+
+    # result 为 None 时仅清理加载态并隐藏提示
+    card.result = None
+    card.show_loading("等待中…")
+    card.cancel_loading()
+    assert card._loading is False
+    assert card.status_label.isHidden()
+    card.close()

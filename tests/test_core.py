@@ -12,8 +12,8 @@ import time
 import pytest
 
 import qt
-import theme
-import win_platform
+import quicktranslate.theme as theme
+import quicktranslate.win_platform as win_platform
 
 
 # ---------------------------------------------------------------- 翻译方向与领域

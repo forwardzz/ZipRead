@@ -3,22 +3,22 @@
 
 import json
 
-import config_store
-import workers
-from qt_compat import (
+import quicktranslate.config_store as config_store
+import quicktranslate.workers as workers
+from quicktranslate.qt_compat import (
     ECHO_PASSWORD, FRAME_NONE, MB_NO, MB_YES, QApplication, QCheckBox, QComboBox, QDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
     Qt,
 )
-from config_store import MODEL_PRESETS, PROVIDER_PRESETS, parse_models_text
+from quicktranslate.config_store import MODEL_PRESETS, PROVIDER_PRESETS, parse_models_text
 
-from llm import is_local_endpoint
-from theme import (
+from quicktranslate.llm import is_local_endpoint, resolve_chat_provider
+from quicktranslate.theme import (
     APPEARANCE_OPTIONS, history_qss, resolve_dark, settings_qss, theme_colors,
 )
-from win_platform import parse_hotkey
-from ui_utils import fit_dialog_size
+from quicktranslate.win_platform import parse_hotkey
+from quicktranslate.ui.ui_utils import fit_dialog_size
 
 # 后台线程的强引用，避免对话框关闭后 QThread 被 GC 时仍在运行
 _BG_WORKERS = set()
@@ -116,6 +116,9 @@ class SettingsDialog(QDialog):
         self.shot_hotkey = QLineEdit(
             self.cfg.get("hotkey_screenshot") or "Alt+S")
         self.shot_hotkey.setPlaceholderText("Alt+S，截图后框选翻译")
+        self.chat_hotkey = QLineEdit(
+            self.cfg.get("hotkey_chat") or "Alt+C")
+        self.chat_hotkey.setPlaceholderText("Alt+C，呼出或隐藏对话助手")
         self.ocr_engine = QComboBox()
         for key, label in OCR_ENGINE_OPTIONS:
             self.ocr_engine.addItem(label, key)
@@ -154,6 +157,7 @@ class SettingsDialog(QDialog):
         adv_form.addRow("呼出热键", self.hotkey)
         adv_form.addRow("选中即译", self.sel_hotkey)
         adv_form.addRow("截图翻译", self.shot_hotkey)
+        adv_form.addRow("对话助手", self.chat_hotkey)
         adv_form.addRow("识别引擎", self.ocr_engine)
         adv_form.addRow("OCR 语言（Windows OCR）", self.ocr_lang)
         adv_form.addRow("", self.upscale_small)
@@ -187,6 +191,70 @@ class SettingsDialog(QDialog):
         adv_form.addRow("", preset_row)
         self.adv_panel.hide()
 
+        # 对话助手设置（默认折叠，默认对接 OpenCode DeepSeek）
+        chat_cfg = self.cfg.get("chat") or {}
+        self.chat_btn = QToolButton()
+        self.chat_btn.setObjectName("advBtn")
+        self.chat_btn.setText("对话设置（OpenCode / Chat）▸")
+        self.chat_btn.setCursor(Qt.PointingHandCursor)
+        self.chat_btn.setCheckable(True)
+        self.chat_btn.setToolTip("配置对话窗口使用的模型、OpenCode Key 与超时")
+        self.chat_btn.toggled.connect(self._toggle_chat_panel)
+
+        self.chat_panel = QWidget()
+        chat_form = QFormLayout(self.chat_panel)
+        chat_form.setContentsMargins(0, 6, 0, 0)
+        chat_form.setLabelAlignment(Qt.AlignRight)
+        chat_form.setHorizontalSpacing(14)
+        chat_form.setVerticalSpacing(8)
+
+        self.chat_provider = QComboBox()
+        for key in ("dashscope", "opencode", "custom"):
+            self.chat_provider.addItem(PROVIDER_PRESETS[key]["label"], key)
+        c_idx = self.chat_provider.findData(chat_cfg.get("provider") or "opencode")
+        self.chat_provider.setCurrentIndex(max(0, c_idx))
+
+        self.chat_key = QLineEdit(chat_cfg.get("api_key") or "")
+        self.chat_key.setEchoMode(ECHO_PASSWORD)
+        self.chat_key.setPlaceholderText("留空则自动复用主/备服务商的 OpenCode Key")
+        self.chat_base = QLineEdit(
+            chat_cfg.get("base_url") or PROVIDER_PRESETS["opencode"]["base_url"])
+        self.chat_model = QLineEdit(
+            chat_cfg.get("model") or PROVIDER_PRESETS["opencode"]["model"])
+        self.chat_session = QLineEdit(
+            (chat_cfg.get("extra_headers") or {}).get("x-opencode-session", ""))
+        self.chat_session.setPlaceholderText("留空会自动生成会话 ID；也可手动固定 ses_xxx")
+        self.chat_reuse = QCheckBox("Key 留空时自动复用主/备服务商中的 OpenCode 凭据")
+        self.chat_reuse.setChecked(bool(chat_cfg.get("reuse_opencode_auth", True)))
+        self.chat_timeout = QSpinBox()
+        self.chat_timeout.setRange(10, 300)
+        self.chat_timeout.setSuffix(" 秒")
+        self.chat_timeout.setValue(int(chat_cfg.get("timeout") or 60))
+
+        self.chat_test_btn = QPushButton("测试对话连接")
+        self.chat_test_btn.clicked.connect(self._test_chat)
+        self.chat_status = QLabel("")
+        self.chat_status.setWordWrap(True)
+        chat_test_row = QWidget()
+        c_lay = QHBoxLayout(chat_test_row)
+        c_lay.setContentsMargins(0, 0, 0, 0)
+        c_lay.setSpacing(10)
+        c_lay.addWidget(self.chat_test_btn)
+        c_lay.addWidget(self.chat_status, 1)
+
+        chat_form.addRow("对话服务商", self.chat_provider)
+        chat_form.addRow("对话 API Key", self.chat_key)
+        chat_form.addRow("对话 Base URL", self.chat_base)
+        chat_form.addRow("对话模型", self.chat_model)
+        chat_form.addRow("会话 ID", self.chat_session)
+        chat_form.addRow("", self.chat_reuse)
+        chat_form.addRow("对话超时", self.chat_timeout)
+        chat_form.addRow("", chat_test_row)
+        self.chat_panel.hide()
+
+        self.chat_provider.currentIndexChanged.connect(self._on_chat_provider_changed)
+        self._sync_chat_session_visibility()
+
         self.fb_enabled.toggled.connect(self._sync_fallback_fields)
         self.fb_provider.currentIndexChanged.connect(self._on_fallback_provider_changed)
         self._sync_fallback_fields()
@@ -208,6 +276,8 @@ class SettingsDialog(QDialog):
         content_lay.addSpacing(4)
         content_lay.addWidget(self.adv_btn)
         content_lay.addWidget(self.adv_panel)
+        content_lay.addWidget(self.chat_btn)
+        content_lay.addWidget(self.chat_panel)
         content_lay.addStretch(1)
 
         # 高缩放下内容可能高于屏幕，用滚动区兜底，保证底部按钮始终可点。
@@ -228,6 +298,7 @@ class SettingsDialog(QDialog):
         self._sync_ocr_lang_enabled()
         self._sync_session_visibility()
         self._test_worker = None
+        self._chat_test_worker = None
         if self.cfg.get("_key_error"):
             self._set_status(self.cfg["_key_error"], False)
         self._fit_to_available()
@@ -254,6 +325,22 @@ class SettingsDialog(QDialog):
         self.adv_panel.setVisible(bool(checked))
         self.adv_btn.setText("高级设置 ▾" if checked else "高级设置 ▸")
         self._fit_to_available()
+
+    def _toggle_chat_panel(self, checked):
+        self.chat_panel.setVisible(bool(checked))
+        self.chat_btn.setText("对话设置（OpenCode / Chat）▾" if checked else "对话设置（OpenCode / Chat）▸")
+        self._fit_to_available()
+
+    def _on_chat_provider_changed(self):
+        key = self.chat_provider.currentData()
+        preset = PROVIDER_PRESETS.get(key) or {}
+        if key != "custom":
+            self.chat_base.setText(preset.get("base_url", ""))
+            self.chat_model.setText(preset.get("model", ""))
+        self._sync_chat_session_visibility()
+
+    def _sync_chat_session_visibility(self):
+        self.chat_session.setEnabled(self.chat_provider.currentData() == "opencode")
 
     def _fit_to_available(self):
         screen = self.screen() or QApplication.primaryScreen()
@@ -316,6 +403,8 @@ class SettingsDialog(QDialog):
             (self.sel_hotkey.text() or "").strip() or "Alt+W")
         cfg["hotkey_screenshot"] = (
             (self.shot_hotkey.text() or "").strip() or "Alt+S")
+        cfg["hotkey_chat"] = (
+            (self.chat_hotkey.text() or "").strip() or "Alt+C")
         cfg["shot_ocr_lang"] = self.ocr_lang.currentData() or "auto"
         cfg["shot_ocr_engine"] = self.ocr_engine.currentData() or "rapid"
         cfg["shot_upscale_small"] = bool(self.upscale_small.isChecked())
@@ -333,6 +422,25 @@ class SettingsDialog(QDialog):
             (PROVIDER_PRESETS.get(fb_provider) or {}).get("params") or {})
         fallback["extra_headers"] = dict(fallback.get("extra_headers") or {})
         cfg["fallback"] = fallback
+
+        chat_cfg = dict(self.cfg.get("chat") or {})
+        chat_provider = self.chat_provider.currentData()
+        chat_cfg["provider"] = chat_provider
+        chat_cfg["api_key"] = self.chat_key.text().strip()
+        chat_cfg["base_url"] = self.chat_base.text().strip()
+        chat_cfg["model"] = self.chat_model.text().strip()
+        chat_cfg["params"] = dict(
+            (PROVIDER_PRESETS.get(chat_provider) or {}).get("params") or {})
+        c_headers = dict(chat_cfg.get("extra_headers") or {})
+        c_headers.pop("x-opencode-session", None)
+        c_session = self.chat_session.text().strip()
+        if chat_provider == "opencode" and c_session:
+            c_headers["x-opencode-session"] = c_session
+        chat_cfg["extra_headers"] = c_headers
+        chat_cfg["reuse_opencode_auth"] = bool(self.chat_reuse.isChecked())
+        chat_cfg["timeout"] = int(self.chat_timeout.value())
+        cfg["chat"] = chat_cfg
+
         models, _err = parse_models_text(self.models_edit.toPlainText())
         if _err:
             models = list(self.cfg.get("models") or [])
@@ -369,19 +477,56 @@ class SettingsDialog(QDialog):
         self.test_btn.setEnabled(True)
         self._test_worker = None
 
-    def _detach_test_worker(self):
-        worker = self._test_worker
-        if worker is None:
+    def _set_chat_status(self, text, ok):
+        self.chat_status.setText(text)
+        t = theme_colors(self._dark)
+        if ok is True:
+            color = t["success"]
+        elif ok is False:
+            color = t["danger"]
+        else:
+            color = t["subtext"]
+        self.chat_status.setStyleSheet("color:%s;font-size:12px;" % color)
+
+    def _test_chat(self):
+        cfg = self.build_config()
+        if not resolve_chat_provider(cfg):
+            self._set_chat_status("先填对话 API Key（或先在上方配置 OpenCode 凭据）", False)
             return
-        for sig in (worker.done, worker.fail, worker.finished):
-            try:
-                sig.disconnect()
-            except Exception:
-                pass
-        worker.finished.connect(lambda w=worker: _BG_WORKERS.discard(w))
-        self._test_worker = None
-        if not worker.isRunning():
-            _BG_WORKERS.discard(worker)
+        if self._chat_test_worker is not None:
+            return
+        self._set_chat_status("测试中…", None)
+        self.chat_test_btn.setEnabled(False)
+        self._chat_test_worker = workers.TestWorker(cfg, use_chat=True)
+        _BG_WORKERS.add(self._chat_test_worker)
+        self._chat_test_worker.done.connect(
+            lambda content: self._set_chat_status(
+                "连接正常：%s" % ((content or "").strip()[:30] or "OK"), True))
+        self._chat_test_worker.fail.connect(
+            lambda err: self._set_chat_status(str(err)[:150], False))
+        self._chat_test_worker.finished.connect(self._on_chat_test_finished)
+        self._chat_test_worker.finished.connect(
+            lambda w=self._chat_test_worker: _BG_WORKERS.discard(w))
+        self._chat_test_worker.start()
+
+    def _on_chat_test_finished(self):
+        self.chat_test_btn.setEnabled(True)
+        self._chat_test_worker = None
+
+    def _detach_test_worker(self):
+        for attr in ("_test_worker", "_chat_test_worker"):
+            worker = getattr(self, attr, None)
+            if worker is None:
+                continue
+            for sig in (worker.done, worker.fail, worker.finished):
+                try:
+                    sig.disconnect()
+                except Exception:
+                    pass
+            worker.finished.connect(lambda w=worker: _BG_WORKERS.discard(w))
+            setattr(self, attr, None)
+            if not worker.isRunning():
+                _BG_WORKERS.discard(worker)
 
     def accept(self):
         self._detach_test_worker()
@@ -419,11 +564,15 @@ class SettingsDialog(QDialog):
             primary = parse_hotkey(self.hotkey.text())
             selection = parse_hotkey(self.sel_hotkey.text())
             shot = parse_hotkey(self.shot_hotkey.text())
+            chat_hk = parse_hotkey(self.chat_hotkey.text())
         except ValueError as e:
             self._set_status(str(e), False)
             return
-        if len({primary, selection, shot}) < 3:
-            self._set_status("呼出、选中即译、截图翻译三个热键不能相同", False)
+        if len({primary, selection, shot, chat_hk}) < 4:
+            self._set_status("呼出、选中即译、截图翻译、对话助手四个热键不能相同", False)
+            return
+        if not self.chat_base.text().strip() or not self.chat_model.text().strip():
+            self._set_status("对话 Base URL 和对话模型不能为空", False)
             return
         if self.fb_enabled.isChecked():
             if not (self.fb_key.text().strip() and self.fb_base.text().strip()

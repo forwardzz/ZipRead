@@ -6,16 +6,16 @@
 
 import pytest
 
-import llm
-import main_window
+import quicktranslate.llm as llm
+import quicktranslate.ui.main_window as main_window
 import qt
-import screenshot_capture
-import shot_pipeline
-import win_platform
-import workers
-from qt_compat import QImage, QRect, Qt, pyqtSignal
-from shot_types import OcrLine, ShotError, ShotResult
-from shot_window import ShotCard
+import quicktranslate.shot.screenshot_capture as screenshot_capture
+import quicktranslate.shot.shot_pipeline as shot_pipeline
+import quicktranslate.win_platform as win_platform
+import quicktranslate.workers as workers
+from quicktranslate.qt_compat import QImage, QRect, Qt, pyqtSignal
+from quicktranslate.shot.shot_types import OcrLine, ShotError, ShotResult
+from quicktranslate.ui.shot_window import ShotCard
 
 try:  # PyQt6 主线
     from PyQt6.QtCore import QObject
@@ -380,7 +380,7 @@ def test_retranslate_reuses_lines(win, monkeypatch):
             pass
 
     monkeypatch.setattr(workers, "ShotWorker", FakeWorker)
-    from shot_window import ShotCard
+    from quicktranslate.ui.shot_window import ShotCard
     card = ShotCard(make_result("你好"), win.cfg, dark=True)
     win._shot_card = card
     win.retranslate_shot()
@@ -408,7 +408,7 @@ def test_retranslate_explicit_direction(win, monkeypatch):
             pass
 
     monkeypatch.setattr(workers, "ShotWorker", FakeWorker)
-    from shot_window import ShotCard
+    from quicktranslate.ui.shot_window import ShotCard
     card = ShotCard(make_result("你好"), win.cfg, dark=True)
     win._shot_card = card
     win.retranslate_shot("en2zh")
@@ -418,7 +418,7 @@ def test_retranslate_explicit_direction(win, monkeypatch):
 
 
 def test_retranslate_without_lines_reports(win):
-    from shot_window import ShotCard
+    from quicktranslate.ui.shot_window import ShotCard
     card = ShotCard(make_result("", lines=[]), win.cfg, dark=True)
     win._shot_card = card
     errors = []

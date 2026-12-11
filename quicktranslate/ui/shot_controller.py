@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """截图翻译控制器：收拢热键注册、框选防抖、请求代际防竞态、结果卡片与重译生命周期。"""
 
-from qt_compat import QImage, QObject, QRect, QTimer
-from config_store import SHOT_HOTKEY_ID, log
-from shot_overlay import ScreenshotOverlay
-from shot_types import ShotResult
-from shot_window import ShotCard
-import win_platform
-import workers
+from quicktranslate.qt_compat import QImage, QObject, QRect, QTimer
+from quicktranslate.config_store import SHOT_HOTKEY_ID, log
+from quicktranslate.ui.shot_overlay import ScreenshotOverlay
+from quicktranslate.shot.shot_types import ShotResult
+from quicktranslate.ui.shot_window import ShotCard
+import quicktranslate.win_platform as win_platform
+import quicktranslate.workers as workers
 
 SHOT_AUTO_DELAY_MS = 1000
 BLACK_SCREEN_LUMA = 3.0
@@ -49,6 +49,7 @@ class ShotController(QObject):
         self.pending = None
         self.place_pending = False
         self.req = 0
+        self._capture_callbacks = None
 
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -73,7 +74,14 @@ class ShotController(QObject):
 
     def _close_overlay(self):
         overlay, self.overlay = self.overlay, None
-        if overlay is not None and hasattr(overlay, "close"):
+        if overlay is None:
+            return
+        if hasattr(overlay, "_done"):
+            try:
+                overlay._done = True
+            except Exception:
+                pass
+        if hasattr(overlay, "close"):
             try:
                 overlay.close()
             except Exception:
@@ -126,28 +134,28 @@ class ShotController(QObject):
 
     # ---------- 截图会话流程
 
-    def start(self):
-        """Alt+S：冻结屏幕 -> 框选 -> OCR + 翻译 -> 结果卡片。"""
+    def _begin_overlay(self, hint=None):
+        """抓屏并拉起框选遮罩；成功返回 overlay，失败或互斥返回 None。"""
         if self._host._modal_active() or self.busy:
-            return
+            return None
         if self.overlay is not None or self.card is not None:
-            return
+            return None
         try:
-            import screenshot_capture
+            import quicktranslate.shot.screenshot_capture as screenshot_capture
             frozen = screenshot_capture.capture_desktop()
         except Exception as e:
-            self._report_error("截图失败：%s" % e)
-            return
+            self._report_capture_error("截图失败：%s" % e)
+            return None
         if frozen is None or frozen.isNull():
-            self._report_error("截图失败：没有拿到屏幕图像")
-            return
+            self._report_capture_error("截图失败：没有拿到屏幕图像")
+            return None
         try:
             luma = screenshot_capture.average_luma(frozen)
         except Exception:
             luma = 255.0
         if luma < BLACK_SCREEN_LUMA:
-            self._report_error("该窗口禁止截屏（画面全黑），换个窗口再试")
-            return
+            self._report_capture_error("该窗口禁止截屏（画面全黑），换个窗口再试")
+            return None
         self._bump_req()
         self.frozen = frozen
         self.busy = True
@@ -161,8 +169,44 @@ class ShotController(QObject):
             overlay.selection_aborted.connect(self.on_selection_aborted)
         overlay.original_toggled.connect(self.on_toggle_original)
         overlay.start()
+        if hint is not None and hasattr(overlay, "set_hint"):
+            try:
+                overlay.set_hint(hint)
+            except Exception:
+                pass
+        return overlay
+
+    def _report_capture_error(self, msg):
+        callbacks, self._capture_callbacks = self._capture_callbacks, None
+        cb = (callbacks or {}).get("on_error")
+        if callable(cb):
+            cb(msg)
+        else:
+            self._report_error(msg)
+
+    def start(self):
+        """Alt+S：冻结屏幕 -> 框选 -> OCR + 翻译 -> 结果卡片。"""
+        self._capture_callbacks = None
+        return self._begin_overlay() is not None
+
+    def start_capture(self, on_captured, on_canceled=None, on_error=None, hint=None):
+        """仅框选取图模式：不触发 OCR/翻译与 1 秒防抖，松手即回调 QImage。"""
+        if self._host._modal_active() or self.busy:
+            return False
+        if self.overlay is not None or self.card is not None:
+            self.on_canceled()
+        self._capture_callbacks = {
+            "on_captured": on_captured,
+            "on_canceled": on_canceled,
+            "on_error": on_error,
+        }
+        overlay = self._begin_overlay(
+            hint=hint or "拖拽选择截图插入对话 · Esc / 右键取消"
+        )
+        return overlay is not None
 
     def on_canceled(self):
+        callbacks, self._capture_callbacks = self._capture_callbacks, None
         self._bump_req()
         self.timer.stop()
         self.pending = None
@@ -177,6 +221,8 @@ class ShotController(QObject):
                 card.deleteLater()
             except Exception:
                 pass
+        if callbacks and callable(callbacks.get("on_canceled")):
+            callbacks["on_canceled"]()
 
     def on_reselect(self):
         """重新拖选：取消上一轮计时与在途请求，等新选区稳定后再翻译。"""
@@ -198,6 +244,7 @@ class ShotController(QObject):
             card.cancel_loading()
 
     def _abort_region_error(self, msg):
+        callbacks, self._capture_callbacks = self._capture_callbacks, None
         self.busy = False
         self.place_pending = False
         self._close_overlay()
@@ -205,7 +252,10 @@ class ShotController(QObject):
         card = self.card
         if card is not None and getattr(card, "_loading", False) and hasattr(card, "cancel_loading"):
             card.cancel_loading()
-        self._report_error(msg)
+        if callbacks and callable(callbacks.get("on_error")):
+            callbacks["on_error"](msg)
+        else:
+            self._report_error(msg)
 
     def on_region(self, rect):
         overlay = self.overlay
@@ -217,7 +267,7 @@ class ShotController(QObject):
             self._abort_region_error("选区无效，请重新截图")
             return
         try:
-            import screenshot_capture
+            import quicktranslate.shot.screenshot_capture as screenshot_capture
             image = screenshot_capture.crop_region(frozen, rect)
             geometry = screenshot_capture.virtual_desktop_geometry()
         except Exception as e:
@@ -225,6 +275,17 @@ class ShotController(QObject):
             return
         if image is None or image.isNull():
             self._abort_region_error("选区太小或超出屏幕，请重新框选")
+            return
+
+        if self._capture_callbacks is not None:
+            callbacks, self._capture_callbacks = self._capture_callbacks, None
+            self.busy = False
+            self.place_pending = False
+            self._close_overlay()
+            self.frozen = None
+            cb = callbacks.get("on_captured")
+            if callable(cb):
+                cb(image)
             return
 
         anchor = QRect()
@@ -339,18 +400,16 @@ class ShotController(QObject):
             return
         card = self.card
         created = card is None
+        will_place = bool((created or self.place_pending) and self.anchor is not None)
         if card is not None:
-            if self.place_pending and self.anchor is not None:
-                card._anchor = self.anchor
-            card.update_result(result)
+            card.update_result(result, reposition=not will_place)
         else:
             card = ShotCard(result, self._host.cfg, dark=self._host._dark)
             self._connect_card(card)
             self.card = card
         # 只有新卡片/新选区才重新定位；用户拖动过或点“重译”时保持原位。
-        if (created or self.place_pending) and self.anchor is not None:
-            if card._anchor != self.anchor or created:
-                card.place_near(self.anchor)
+        if will_place:
+            card.place_near(self.anchor)
             self.place_pending = False
         card.show()
         card.raise_()

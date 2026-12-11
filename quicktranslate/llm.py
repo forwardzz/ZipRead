@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 """大模型调用与提示词：翻译、候选解析、详情生成。"""
 
+import base64
 import json
 import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
-import config_store
-from config_store import translate_cache_key
+import quicktranslate.config_store as config_store
+from quicktranslate.config_store import translate_cache_key
 
 # ---------------------------------------------------------------- 提示词层（G1）
 # 方向 × 领域 组合成 system prompt，避免以后每个领域复制一段提示词。
@@ -93,6 +95,10 @@ DETAIL_USER = (
 class LLMError(Exception):
     pass
 
+
+class ChatCanceledError(LLMError):
+    pass
+
 def is_local_endpoint(base_url):
     """本地 Ollama / LM Studio 等端点允许不填 API Key。"""
     try:
@@ -128,16 +134,72 @@ def provider_chain(cfg):
     return chain
 
 
+def new_opencode_session():
+    """生成符合 OpenCode Go 路由要求的客户端会话 ID。"""
+    return "ses_" + uuid.uuid4().hex[:24]
+
+
+_DEFAULT_OPENCODE_SESSION = new_opencode_session()
+
+
+def resolve_chat_provider(cfg, session_id=""):
+    """解析 Chat 对话端点；OpenCode 自动复用凭据并兜底补齐 x-opencode-session。"""
+    cfg = cfg or {}
+    chat_cfg = dict(cfg.get("chat") or {})
+    provider = (chat_cfg.get("provider") or "opencode").strip() or "opencode"
+    preset = config_store.PROVIDER_PRESETS.get(provider) or {}
+    base_url = (chat_cfg.get("base_url") or "").strip() or preset.get("base_url", "")
+    model = (chat_cfg.get("model") or "").strip() or preset.get("model", "")
+    raw_params = chat_cfg.get("params")
+    params = dict(raw_params) if isinstance(raw_params, dict) and raw_params else dict(preset.get("params") or {})
+    extra_headers = dict(chat_cfg.get("extra_headers") or {})
+    api_key = (chat_cfg.get("api_key") or "").strip()
+
+    is_opencode = provider == "opencode" or "opencode.ai" in base_url.lower()
+    if is_opencode and chat_cfg.get("reuse_opencode_auth", True):
+        sources = [cfg, cfg.get("fallback") or {}]
+        for src in sources:
+            if not isinstance(src, dict):
+                continue
+            src_provider = (src.get("provider") or "").strip()
+            src_url = (src.get("base_url") or "").strip().lower()
+            if src_provider != "opencode" and "opencode.ai" not in src_url:
+                continue
+            if not api_key and (src.get("api_key") or "").strip():
+                api_key = (src.get("api_key") or "").strip()
+            src_headers = src.get("extra_headers") or {}
+            if (not extra_headers.get("x-opencode-session")
+                    and isinstance(src_headers, dict)
+                    and src_headers.get("x-opencode-session")):
+                extra_headers["x-opencode-session"] = src_headers["x-opencode-session"]
+
+    if is_opencode and not extra_headers.get("x-opencode-session"):
+        extra_headers["x-opencode-session"] = (session_id or "").strip() or _DEFAULT_OPENCODE_SESSION
+
+    if not ((api_key or is_local_endpoint(base_url)) and base_url and model):
+        return None
+    return {
+        "provider": provider,
+        "api_key": api_key,
+        "base_url": base_url,
+        "model": model,
+        "params": params,
+        "extra_headers": extra_headers,
+    }
+
+
 # ---------------------------------------------------------------- 模型调用
 
-def _chat_one(p, messages, max_tokens, timeout):
+def _build_chat_request(p, messages, max_tokens, temperature=0, stream=False):
     url = p["base_url"].rstrip("/") + "/chat/completions"
     body = {
         "model": p["model"],
         "messages": messages,
-        "temperature": 0,
+        "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if stream:
+        body["stream"] = True
     body.update(p.get("params") or {})
     headers = {
         "Content-Type": "application/json",
@@ -147,28 +209,46 @@ def _chat_one(p, messages, max_tokens, timeout):
         headers["Authorization"] = "Bearer " + p["api_key"]
     headers.update(p.get("extra_headers") or {})
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    return urllib.request.Request(url, data=data, headers=headers, method="POST")
+
+
+def _raise_http_error(e):
+    snippet = ""
+    try:
+        snippet = e.read()[:300].decode("utf-8", "replace")
+    except Exception:
+        pass
+    if e.code == 401:
+        raise LLMError("API Key 无效或未授权（401）")
+    if e.code == 403:
+        raise LLMError("请求被拒绝（403），可能是 Key 或请求头不对")
+    if e.code == 429:
+        raise LLMError("请求过于频繁（429）")
+    lower = snippet.lower()
+    if e.code in (400, 422) and any(
+        tok in lower for tok in ("image", "vision", "multimodal", "unsupported")
+    ):
+        raise LLMError("HTTP %s：%s（当前模型可能不支持图片输入，请切换支持视觉的模型）"
+                       % (e.code, snippet or e.reason))
+    raise LLMError("HTTP %s：%s" % (e.code, snippet or e.reason))
+
+
+def _raise_url_error(e):
+    reason = getattr(e, "reason", e)
+    if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+        raise LLMError("请求超时")
+    raise LLMError("网络错误：%s" % (reason,))
+
+
+def _chat_one(p, messages, max_tokens, timeout):
+    req = _build_chat_request(p, messages, max_tokens, temperature=0, stream=False)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as e:
-        snippet = ""
-        try:
-            snippet = e.read()[:300].decode("utf-8", "replace")
-        except Exception:
-            pass
-        if e.code == 401:
-            raise LLMError("API Key 无效或未授权（401）")
-        if e.code == 403:
-            raise LLMError("请求被拒绝（403），可能是 Key 或请求头不对")
-        if e.code == 429:
-            raise LLMError("请求过于频繁（429）")
-        raise LLMError("HTTP %s：%s" % (e.code, snippet or e.reason))
+        _raise_http_error(e)
     except urllib.error.URLError as e:
-        reason = getattr(e, "reason", e)
-        if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
-            raise LLMError("请求超时")
-        raise LLMError("网络错误：%s" % (reason,))
+        _raise_url_error(e)
     except TimeoutError:
         raise LLMError("请求超时")
     try:
@@ -179,6 +259,139 @@ def _chat_one(p, messages, max_tokens, timeout):
         return payload["choices"][0]["message"]["content"] or ""
     except Exception:
         raise LLMError("模型返回格式异常：%s" % str(payload)[:200])
+
+
+def png_bytes_to_data_url(png_bytes):
+    """PNG 字节流转 OpenAI image_url 可用的 data URI（纯内存）。"""
+    b64 = base64.b64encode(png_bytes).decode("ascii")
+    return "data:image/png;base64," + b64
+
+
+def build_chat_messages(turns, system_prompt="", max_image_turns=2):
+    """把会话轮次规整成 OpenAI 多模态 messages；仅保留最近 N 轮附图载荷。"""
+    messages = []
+    sys_text = (system_prompt or "").strip()
+    if sys_text:
+        messages.append({"role": "system", "content": sys_text})
+
+    turns = list(turns or [])
+    image_indices = [
+        idx for idx, turn in enumerate(turns)
+        if turn.get("role") == "user" and (turn.get("image_urls") or [])
+    ]
+    keep_images = set(image_indices[-max(0, int(max_image_turns)):]) if max_image_turns else set()
+
+    for idx, turn in enumerate(turns):
+        role = turn.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        text = str(turn.get("text") or turn.get("content") or "")
+        urls = list(turn.get("image_urls") or []) if role == "user" else []
+        if urls and idx in keep_images:
+            parts = [{"type": "text", "text": text.strip() or "请结合截图内容回答"}]
+            for url in urls:
+                parts.append({"type": "image_url", "image_url": {"url": url}})
+            messages.append({"role": "user", "content": parts})
+        else:
+            if (urls or turn.get("image_count")) and not text.strip():
+                cnt = len(urls) or int(turn.get("image_count") or 0)
+                text = "[附图 ×%d]" % cnt
+            messages.append({"role": role, "content": text})
+    return messages
+
+
+def _extract_stream_delta(chunk):
+    if isinstance(chunk, dict) and chunk.get("error"):
+        err = chunk["error"]
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        raise LLMError("模型返回错误：%s" % (msg or chunk))
+    choices = (chunk or {}).get("choices") or []
+    if not choices:
+        return ""
+    choice = choices[0] or {}
+    delta = choice.get("delta")
+    if isinstance(delta, dict):
+        return delta.get("content") or ""
+    msg = choice.get("message")
+    if isinstance(msg, dict):
+        return msg.get("content") or ""
+    return ""
+
+
+def chat_stream(cfg, messages, max_tokens=None, timeout=None, temperature=0.4,
+                cancel_event=None, on_delta=None, session_id=""):
+    """流式多模态对话：纯 urllib 读取 SSE，支持中途取消。"""
+    p = resolve_chat_provider(cfg, session_id=session_id)
+    if not p:
+        raise LLMError("未配置对话 API Key（可在设置中填写，或配置 OpenCode 服务商）")
+    chat_cfg = (cfg or {}).get("chat") or {}
+    max_tokens = int(max_tokens or chat_cfg.get("max_tokens") or 2048)
+    timeout = int(timeout or chat_cfg.get("timeout") or 60)
+    req = _build_chat_request(
+        p, messages, max_tokens=max_tokens, temperature=temperature, stream=True)
+
+    chunks = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ctype = ""
+            try:
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+            except Exception:
+                ctype = ""
+            if "application/json" in ctype:
+                raw = resp.read().decode("utf-8", "replace")
+                try:
+                    payload = json.loads(raw)
+                except Exception:
+                    raise LLMError("接口返回非 JSON：%s" % raw[:120])
+                if isinstance(payload, dict) and payload.get("error"):
+                    err = payload["error"]
+                    msg = err.get("message") if isinstance(err, dict) else str(err)
+                    raise LLMError("模型返回错误：%s" % (msg or payload))
+                try:
+                    text = payload["choices"][0]["message"]["content"] or ""
+                except Exception:
+                    raise LLMError("模型返回格式异常：%s" % str(payload)[:200])
+                if text and on_delta is not None:
+                    on_delta(text)
+                return text
+
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ChatCanceledError("已停止生成")
+                raw_line = resp.readline()
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line or line.startswith(":") or not line.startswith("data:"):
+                    continue
+                payload_str = line[5:].strip()
+                if payload_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(payload_str)
+                except Exception:
+                    continue
+                piece = _extract_stream_delta(chunk)
+                if piece:
+                    chunks.append(piece)
+                    if on_delta is not None:
+                        on_delta(piece)
+    except ChatCanceledError:
+        raise
+    except urllib.error.HTTPError as e:
+        _raise_http_error(e)
+    except urllib.error.URLError as e:
+        _raise_url_error(e)
+    except TimeoutError:
+        raise LLMError("请求超时")
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise ChatCanceledError("已停止生成")
+    full = "".join(chunks)
+    if not full.strip():
+        raise LLMError("模型返回为空")
+    return full
 
 
 def chat(cfg, messages, max_tokens, timeout=None):
@@ -340,22 +553,16 @@ def _parse_json_array(content):
     if not text:
         return None
     decoder = json.JSONDecoder()
-    data = None
     pos = text.find("[")
     while pos >= 0:
         try:
-            data, _ = decoder.raw_decode(text, pos)
-            break
+            candidate, _ = decoder.raw_decode(text, pos)
         except Exception:
-            pos = text.find("[", pos + 1)
-    if data is None:
-        try:
-            data = json.loads(text)
-        except Exception:
-            return None
-    if (isinstance(data, list) and data
-            and all(isinstance(item, (str, int, float, bool)) for item in data)):
-        return [str(item).strip() for item in data]
+            candidate = None
+        if (isinstance(candidate, list) and candidate
+                and all(isinstance(item, (str, int, float, bool)) for item in candidate)):
+            return [str(item).strip() for item in candidate]
+        pos = text.find("[", pos + 1)
     return None
 
 
@@ -495,13 +702,13 @@ def _translate_chunk_fallback(cfg, payload, direction, domain, cancel_event=None
         if cancel_event is not None and cancel_event.is_set():
             return None
         if translated is None:
+            if err is not None:
+                raise err
             translated = _translate_each_line(
                 cfg, chunk, direction, domain, cancel_event=cancel_event)
             if cancel_event is not None and cancel_event.is_set():
                 return None
             if translated is None:
-                if err is not None:
-                    raise err
                 raise UnalignedError(
                     "译文与原文行数不一致，请重试", text=_unaligned_text(last_content))
         out.extend(translated)

@@ -13,9 +13,9 @@ import os
 import sys
 import threading
 
-from qt_compat import QImage, QRect
+from quicktranslate.qt_compat import QImage, QRect
 
-from shot_types import OcrError, OcrLine, OcrUnavailableError
+from quicktranslate.shot.shot_types import OcrError, OcrLine, OcrUnavailableError
 
 try:  # PyQt6 主线
     _FMT_RGB888 = QImage.Format.Format_RGB888
@@ -78,10 +78,11 @@ def model_dir() -> str:
     else:
         # 源码运行优先用仓库里的同款模型，避免开发机每次联网下载
         local = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "assets", "ocr_models")
+            os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__)))), "assets", "ocr_models")
         if os.path.isdir(local):
             return local
-    import config_store
+    import quicktranslate.config_store as config_store
 
     return str(config_store.DATA_DIR / "ocr_models")
 

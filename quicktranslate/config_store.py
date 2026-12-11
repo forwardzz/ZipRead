@@ -17,6 +17,7 @@ WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SELECTION_HOTKEY_ID = 0x51A8
 SHOT_HOTKEY_ID = 0x51A9
+CHAT_HOTKEY_ID = 0x51AA
 SERVER_NAME = "QuickTranslate-" + (os.environ.get("USERNAME") or "user")
 
 _data_override = os.environ.get("QT_DATA_DIR")
@@ -27,6 +28,7 @@ DATA_DIR = (
 )
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.jsonl"
+CHAT_HISTORY_PATH = DATA_DIR / "chat_history.jsonl"
 CACHE_PATH = DATA_DIR / "detail_cache.json"
 TRANSLATE_CACHE_PATH = DATA_DIR / "translate_cache.json"
 SHOT_CACHE_PATH = DATA_DIR / "shot_cache.json"
@@ -35,7 +37,7 @@ CACHE_MAX_ITEMS = 500
 CACHE_TTL = 7 * 86400
 STARTUP_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "Microsoft/Windows/Start Menu/Programs/Startup"
 STARTUP_FILE = STARTUP_DIR / (APP_NAME + ".vbs")
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parents[1]
 FROZEN = bool(getattr(sys, "frozen", False))
 APP_DIR = Path(sys.executable).resolve().parent if FROZEN else BASE_DIR
 
@@ -93,6 +95,7 @@ DEFAULT_CONFIG = {
     "hotkey": "Alt+Q",
     "hotkey_selection": "Alt+W",
     "hotkey_screenshot": "Alt+S",
+    "hotkey_chat": "Alt+C",
     "shot_ocr_lang": "auto",
     "shot_ocr_engine": "rapid",
     "shot_upscale_small": True,
@@ -108,6 +111,20 @@ DEFAULT_CONFIG = {
         "model": PROVIDER_PRESETS["opencode"]["model"],
         "params": {"reasoning_effort": "none"},
         "extra_headers": {},
+    },
+    "chat": {
+        "provider": "opencode",
+        "api_key": "",
+        "base_url": PROVIDER_PRESETS["opencode"]["base_url"],
+        "model": PROVIDER_PRESETS["opencode"]["model"],
+        "params": {"reasoning_effort": "none"},
+        "extra_headers": {},
+        "reuse_opencode_auth": True,
+        "system_prompt": "",
+        "timeout": 60,
+        "max_tokens": 2048,
+        "max_image_edge": 1600,
+        "context_turns": 10,
     },
 }
 
@@ -215,8 +232,11 @@ def _needs_key_migration(raw):
     if raw.get("api_key") and not is_encrypted_secret(raw.get("api_key")):
         return True
     fb = raw.get("fallback")
-    return bool(isinstance(fb, dict) and fb.get("api_key")
-                and not is_encrypted_secret(fb.get("api_key")))
+    if isinstance(fb, dict) and fb.get("api_key") and not is_encrypted_secret(fb.get("api_key")):
+        return True
+    chat_cfg = raw.get("chat")
+    return bool(isinstance(chat_cfg, dict) and chat_cfg.get("api_key")
+                and not is_encrypted_secret(chat_cfg.get("api_key")))
 
 
 def _clean_model_entry(raw, index):
@@ -306,15 +326,23 @@ def _merge_config(raw):
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if isinstance(raw, dict):
         for k, v in raw.items():
-            if k == "fallback" and isinstance(v, dict):
-                fb = dict(cfg["fallback"])
-                fb.update(v)
-                cfg["fallback"] = fb
+            if k in ("fallback", "chat") and isinstance(v, dict):
+                merged = dict(cfg[k])
+                merged.update(v)
+                cfg[k] = merged
             else:
                 cfg[k] = v
     for key in ("params", "extra_headers"):
         if not isinstance(cfg.get(key), dict):
             cfg[key] = {}
+    for section in ("fallback", "chat"):
+        sub = cfg.get(section)
+        if not isinstance(sub, dict):
+            cfg[section] = json.loads(json.dumps(DEFAULT_CONFIG[section]))
+            sub = cfg[section]
+        for key in ("params", "extra_headers"):
+            if not isinstance(sub.get(key), dict):
+                sub[key] = {}
     return cfg
 
 
@@ -348,8 +376,14 @@ def load_config():
             lost.append("备用服务商")
         else:
             fb["api_key"] = plain
-    if lost:
-        cfg["_key_error"] = "API Key 需重新填写（原 Key 可能来自另一台电脑）：%s" % "、".join(lost)
+    chat_cfg = cfg.get("chat") or {}
+    if isinstance(chat_cfg, dict) and chat_cfg.get("api_key"):
+        plain = decrypt_secret(chat_cfg["api_key"])
+        if plain is None:
+            chat_cfg["api_key"] = ""
+            lost.append("对话服务商")
+        else:
+            chat_cfg["api_key"] = plain
 
     if _needs_key_migration(raw):
         try:
@@ -381,7 +415,18 @@ def load_config():
             cfg["extra_headers"] = json.loads(os.environ["QT_EXTRA_HEADERS"])
         except Exception:
             pass
-    if cfg.get("api_key"):
+    if os.environ.get("QT_CHAT_API_KEY"):
+        cfg["chat"]["api_key"] = os.environ["QT_CHAT_API_KEY"]
+        lost = [x for x in lost if x != "对话服务商"]
+    if os.environ.get("QT_CHAT_BASE_URL"):
+        cfg["chat"]["base_url"] = os.environ["QT_CHAT_BASE_URL"]
+    if os.environ.get("QT_CHAT_MODEL"):
+        cfg["chat"]["model"] = os.environ["QT_CHAT_MODEL"]
+    if os.environ.get("QT_API_KEY"):
+        lost = [x for x in lost if x != "主服务商"]
+    if lost:
+        cfg["_key_error"] = "API Key 需重新填写（原 Key 可能来自另一台电脑）：%s" % "、".join(lost)
+    else:
         cfg.pop("_key_error", None)
     return cfg
 
@@ -393,6 +438,9 @@ def save_config(cfg):
     fb = data.get("fallback")
     if isinstance(fb, dict):
         fb["api_key"] = encrypt_secret(fb.get("api_key") or "")
+    chat_cfg = data.get("chat")
+    if isinstance(chat_cfg, dict):
+        chat_cfg["api_key"] = encrypt_secret(chat_cfg.get("api_key") or "")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -467,6 +515,77 @@ def clear_history():
             HISTORY_PATH.unlink()
     except Exception as e:
         log("清空历史失败：%s" % e)
+
+
+def load_chat_history(limit=200):
+    """读取持久化对话文本记录（仅文本与附件计数，不含任何图像像素）。"""
+    if not CHAT_HISTORY_PATH.exists():
+        return []
+    out = []
+    try:
+        with open(CHAT_HISTORY_PATH, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    if (isinstance(rec, dict)
+                            and rec.get("role") in ("user", "assistant")):
+                        out.append(rec)
+                except Exception:
+                    continue
+    except Exception as e:
+        log("读取对话历史失败：%s" % e)
+        return []
+    return out[-limit:]
+
+
+def append_chat_message(role, content, image_count=0, model=""):
+    """追加一条对话记录到 chat_history.jsonl；截图仅记张数不落盘。"""
+    if role not in ("user", "assistant"):
+        return
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+            "role": role,
+            "content": str(content or ""),
+        }
+        if int(image_count or 0) > 0:
+            rec["image_count"] = int(image_count)
+        if model:
+            rec["model"] = str(model)
+        with open(CHAT_HISTORY_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception as e:
+        log("写对话历史失败：%s" % e)
+        return
+    compact_chat_history()
+
+
+def compact_chat_history(limit=200, threshold=512 * 1024):
+    """对话历史超阈值时按最近 limit 条截断重写，避免无限膨胀。"""
+    try:
+        if (not CHAT_HISTORY_PATH.exists()
+                or CHAT_HISTORY_PATH.stat().st_size < threshold):
+            return
+        items = load_chat_history(limit)
+        tmp = CHAT_HISTORY_PATH.with_name(CHAT_HISTORY_PATH.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for rec in items:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        os.replace(tmp, CHAT_HISTORY_PATH)
+    except Exception as e:
+        log("压缩对话历史失败：%s" % e)
+
+
+def clear_chat_history():
+    try:
+        if CHAT_HISTORY_PATH.exists():
+            CHAT_HISTORY_PATH.unlink()
+    except Exception as e:
+        log("清空对话历史失败：%s" % e)
 
 
 def load_cache(path):

@@ -47,6 +47,14 @@ certutil -hashfile QuickTranslate-2.2.0-win64.exe SHA256
 - 托盘菜单：打开、搜索历史、设置、开机自启、退出；单实例运行。
 - 命令行：`python qt.py 刚度` 直接打印；`python qt.py --copy 苹果` 翻译并写入剪贴板（供脚本调用）。
 
+## 对话助手（`Alt+C`）与无 OCR 截图注入
+
+按 `Alt+C`（可在高级设置改 `hotkey_chat`）呼出或隐藏独立多模态对话窗口，默认使用 OpenCode Go API 的 `deepseek-v4.1-flash`（若聊天 API Key 留空，会自动复用主/备服务商里已填的 OpenCode Key 与 `x-opencode-session`）。
+
+- **对话框内无 OCR 截图注入**：在对话窗口激活时按 `Alt+S`（或点击输入栏「📷 截图」），会先临时隐藏对话窗、复用截图框选遮罩选区，松手后**跳过 1 秒防抖与本地 OCR**，直接把内存截图注入对话附件栏随提问发送（也支持 `Ctrl+V` 直接贴图）。
+- **保留截图 OCR 翻译入口**：对话输入栏旁保留「🔍 截图翻译」按钮，可随时手动拉起 OCR 翻译卡片（不注入对话）；对话窗口未激活或隐藏时，按 `Alt+S` 仍按原逻辑执行截图 OCR 翻译。
+- **隐私与持久化**：文本对话历史持久化到 `%APPDATA%\QuickTranslate\chat_history.jsonl`（截图仅保留在内存，绝不落盘）。
+
 ## 截图翻译（`Alt+S`）
 
 按 `Alt+S` 冻结屏幕，拖框选住要翻译的区域，松开后锁定红框；选区稳定 1 秒后自动做 OCR 并按行批量翻译，期间点空白可重新框选；重新框选时旧卡片立即收成紧凑等待态，不再把上一轮大选区结果留在屏上。原图叠译遇到 OCR 行框大面积重叠时同一区域只画一条，模型把「以下是翻译」这类自述当译文返回时回退原文。结果卡片默认以选区原图为底图，按每条 OCR 行框把原文替换成译文，保留表格/仪表盘版式；译文比原文长时向同排下一格扩展，不会把整行挤成竖排。**正常结果的内容区与选区同尺寸**（受屏幕可用区限制），先按右侧/下方/左侧/上方找不压选区且完整可见的位置；四边都放不下时直接覆盖选区原位，不再为了塞进侧边缩小内容。等待/识别失败时收成紧凑卡片。标题与「文本 / 原图」「`⇄` 方向」「复制」「重译」「关闭」都在内容区外侧的独立工具条里；工具条不填背景，只用一圈强调色边框圈住，并跟随卡片移动，位置按下方→上方→右侧→左侧寻找。卡片内容区可拖动（原图模式整块可拖，文本模式从空白处拖）。文本视图内容超出内容区时在卡片内滚动，复制仍是完整文本。`Esc` 同时关闭卡片、工具条和选框；原图视图复制完整译文，文本视图复制表格制表符文本。翻译完成或失败后底部「正在识别文字并翻译…」提示自动清除；按 `Tab` 在译文叠图与原始截图之间切换（工具条「文本 / 原图」保留，用于切回表格）。
@@ -85,7 +93,7 @@ pythonw qt.py
 - API Key、Base URL、模型名
 - 保存后立即生效，配置写在 `%APPDATA%\QuickTranslate\config.json`
 
-环境变量可临时覆盖（优先级最高）：`QT_API_KEY`、`QT_PROVIDER`、`QT_BASE_URL`、`QT_MODEL`、`QT_TIMEOUT`。
+环境变量可临时覆盖（优先级最高）：`QT_API_KEY`、`QT_PROVIDER`、`QT_BASE_URL`、`QT_MODEL`、`QT_TIMEOUT`（对话段另有 `QT_CHAT_API_KEY`、`QT_CHAT_BASE_URL`、`QT_CHAT_MODEL`）。
 
 ## 快捷键
 
@@ -93,7 +101,8 @@ pythonw qt.py
 | --- | --- |
 | `Alt+Q` | 呼出 / 隐藏 |
 | `Alt+W` | 选中即译（高级设置可改 `hotkey_selection`） |
-| `Alt+S` | 截图翻译：拖框识别并翻译（高级设置可改 `hotkey_screenshot`） |
+| `Alt+S` | 截图翻译（对话窗激活时改为框选截图注入对话，高级设置可改 `hotkey_screenshot`） |
+| `Alt+C` | 呼出 / 隐藏对话助手（高级设置可改 `hotkey_chat`） |
 | `Tab` | 截图翻译：译文叠图 / 原始截图切换 |
 | `Enter` | 输入未改：复制选中候选并隐藏；输入改过：重新翻译 |
 | `Ctrl+Enter` | 强制重新翻译 |
@@ -107,8 +116,9 @@ pythonw qt.py
 
 全部在 `%APPDATA%\QuickTranslate\`：
 
-- `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、模型列表（`models`）、截图翻译（`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`）
+- `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection` / `hotkey_chat`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、对话助手（`chat`）、模型列表（`models`）、截图翻译（`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`）
 - `history.jsonl`：搜索历史，一行一条，最多 500 条；文件超过 256 KB 自动按查询去重压缩
+- `chat_history.jsonl`：对话助手的纯文本历史（截图仅记张数，不落盘）
 - `detail_cache.json`：详情缓存，24 小时过期
 - `app.log`：错误日志（仅记录异常，不记录 Key）
 
@@ -177,7 +187,11 @@ pyinstaller --noconfirm --clean QuickTranslate.spec
 
 ```
 quick-translate/
-├─ qt.py                 # 主程序（GUI + 翻译 + 详情 + CLI）
+├─ qt.py                 # 唯一入口（GUI + CLI；facade 仍导出 qt.<name>）
+├─ quicktranslate/       # 实现包：app/config_store/llm/theme/win_platform/workers/qt_compat
+│  ├─ ui/                # 主窗、设置、控件、对话、截图卡片与控制器
+│  ├─ shot/              # 截屏、布局与 OCR 流水线
+│  └─ ocr/               # OCR 调度、RapidOCR、WinRT OCR
 ├─ QuickTranslate.spec   # PyInstaller 打包配置
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop 清单与发布说明

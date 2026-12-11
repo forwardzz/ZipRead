@@ -22,8 +22,7 @@ from PyQt5.QtCore import QBuffer  # noqa: E402
 from PyQt5.QtWidgets import QApplication  # noqa: E402
 
 import qt  # noqa: E402
-import win_platform  # noqa: E402
-
+import quicktranslate.win_platform as win_platform  # noqa: E402
 CANVAS = (540, 230)
 BG = (21, 24, 29)
 FRAMES = []

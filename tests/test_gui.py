@@ -4,9 +4,9 @@
 import pytest
 
 qt = pytest.importorskip("qt")
-config_store = pytest.importorskip("config_store")
-win_platform = pytest.importorskip("win_platform")
-workers = pytest.importorskip("workers")
+config_store = pytest.importorskip("quicktranslate.config_store")
+win_platform = pytest.importorskip("quicktranslate.win_platform")
+workers = pytest.importorskip("quicktranslate.workers")
 
 
 @pytest.fixture()

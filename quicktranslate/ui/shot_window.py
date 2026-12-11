@@ -3,17 +3,17 @@
 
 import math
 
-from qt_compat import (
+from quicktranslate.qt_compat import (
     ANTIALIASING, EVENT_KEY_PRESS, FRAME_NONE, SMOOTH_TRANSFORM, QApplication, QColor, QFont,
     QFontMetrics, QFrame, QHBoxLayout, QImage, QLabel, QPainter, QPushButton,
     QRect, QRectF, QScrollArea, QStackedWidget, QTextBrowser, QVBoxLayout,
     QWidget, Qt, pyqtSignal,
 )
-from shot_layout import (
+from quicktranslate.shot.shot_layout import (
     build_table, median as _median, rect_overlap_ratio as _rect_overlap_ratio, table_html,
 )
-from shot_types import ShotResult
-from theme import resolve_dark, theme_colors
+from quicktranslate.shot.shot_types import ShotResult
+from quicktranslate.theme import resolve_dark, theme_colors
 
 MIN_WIDTH = 320
 MAX_WIDTH = 720
@@ -589,9 +589,7 @@ class ShotCard(QWidget):
         """重选无效或中止时撤销等待态，恢复原有结果。"""
         if not self._loading:
             return
-        if self.result is not None and (
-            self._has_lines(self.result) or getattr(self.result, "error", "")
-        ):
+        if self.result is not None:
             self.update_result(self.result)
         else:
             self._loading = False
@@ -606,7 +604,7 @@ class ShotCard(QWidget):
             self.body.setHtml(table_html(self._table, self._dark))
         self.preview.set_result(self.result, self._dark)
 
-    def update_result(self, result):
+    def update_result(self, result, reposition=True):
         old_has_lines = self._has_lines(self.result)
         was_compact = self._compact
         restore_mode = (self._view_mode_before_loading if self._loading
@@ -662,7 +660,7 @@ class ShotCard(QWidget):
             self.status_label.hide()
             self.retry_btn.setEnabled(True)
         self.copy_btn.setEnabled(bool(self._copy_text))
-        if self._placed:
+        if self._placed and reposition:
             if self._has_lines(result) and (was_compact or not old_has_lines):
                 # 从等待/错误占位卡恢复到正常结果时，内容区重新铺成选区大小。
                 self.place_near(self._anchor)

@@ -10,12 +10,12 @@ import threading
 import time
 from pathlib import Path
 
-from qt_compat import (
+from quicktranslate.qt_compat import (
     QAbstractNativeEventFilter, QApplication, QByteArray, QLocalSocket, QMimeData, QTimer,
 )
-from config_store import (
-    APP_DIR, FROZEN, HOTKEY_ID, SELECTION_HOTKEY_ID, SERVER_NAME, SHOT_HOTKEY_ID,
-    STARTUP_DIR, STARTUP_FILE,
+from quicktranslate.config_store import (
+    APP_DIR, CHAT_HOTKEY_ID, FROZEN, HOTKEY_ID, SELECTION_HOTKEY_ID, SERVER_NAME,
+    SHOT_HOTKEY_ID, STARTUP_DIR, STARTUP_FILE,
     log,
 )
 
@@ -191,12 +191,13 @@ class _MSG(ctypes.Structure):
 
 class HotkeyFilter(QAbstractNativeEventFilter):
     def __init__(self, callback, selection_callback=None, theme_callback=None,
-                 shot_callback=None):
+                 shot_callback=None, chat_callback=None):
         super().__init__()
         self.callback = callback
         self.selection_callback = selection_callback
         self.theme_callback = theme_callback
         self.shot_callback = shot_callback
+        self.chat_callback = chat_callback
 
     def nativeEventFilter(self, eventType, message):
         try:
@@ -219,6 +220,9 @@ class HotkeyFilter(QAbstractNativeEventFilter):
                         return True, 0
                     if hotkey_id == SHOT_HOTKEY_ID and self.shot_callback:
                         QTimer.singleShot(0, self.shot_callback)
+                        return True, 0
+                    if hotkey_id == CHAT_HOTKEY_ID and self.chat_callback:
+                        QTimer.singleShot(0, self.chat_callback)
                         return True, 0
         except Exception as e:
             log("nativeEventFilter 异常：%s" % e)

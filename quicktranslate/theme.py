@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """主题与外观：配色表、深浅色解析、QSS。"""
 
-from qt_compat import (
+from quicktranslate.qt_compat import (
     PALETTE_ALTERNATE_BASE, PALETTE_BASE, PALETTE_BUTTON, PALETTE_BUTTON_TEXT,
     PALETTE_DISABLED, PALETTE_HIGHLIGHT, PALETTE_HIGHLIGHTED_TEXT, PALETTE_PLACEHOLDER,
     PALETTE_TEXT, PALETTE_TOOLTIP_BASE, PALETTE_TOOLTIP_TEXT, PALETTE_WINDOW,
@@ -233,3 +233,85 @@ def popup_qss(t):
         " background:transparent; text-align:left; padding:0 10px;"
         " font-size:12px; color:%(text)s; }"
     ) % t
+
+
+def chat_qss(t):
+    return """
+        #chatPanel {
+            background: %(window_bg)s; border: 1px solid %(border)s; border-radius: 14px;
+        }
+        #chatHeader {
+            background: %(detail_bg)s;
+            border-top-left-radius: 14px; border-top-right-radius: 14px;
+            border-bottom: 1px solid %(border)s;
+        }
+        #chatTitle { color: %(text)s; font-size: 13px; font-weight: bold; }
+        #chatModelTag {
+            border: 1px solid %(field_border)s; border-radius: 6px;
+            background: %(field_bg)s; color: %(subtext)s;
+            font-size: 11px; padding: 2px 8px;
+        }
+        #chatModelTag:hover { border-color: %(accent)s; color: %(text)s; }
+        QToolButton#chatIconBtn {
+            border: none; background: transparent; color: %(subtext)s;
+            font-size: 12px; padding: 3px 7px; border-radius: 6px;
+        }
+        QToolButton#chatIconBtn:hover { background: %(hover)s; color: %(text)s; }
+        QToolButton#chatIconBtn:checked { background: %(selected)s; color: %(accent)s; }
+        QToolButton#chatCloseBtn {
+            border: none; background: transparent; color: %(subtext)s;
+            font-size: 13px; padding: 2px 7px; border-radius: 6px;
+        }
+        QToolButton#chatCloseBtn:hover { background: %(selected)s; color: %(danger)s; }
+        QTextBrowser#chatHistory {
+            border: none; background: transparent; color: %(text)s;
+            padding: 8px 10px;
+            selection-background-color: %(selected)s;
+        }
+        #chatAttachBar {
+            background: %(detail_bg)s; border: 1px solid %(border)s;
+            border-radius: 8px;
+        }
+        #chatAttachChip {
+            background: %(field_bg)s; border: 1px solid %(field_border)s;
+            border-radius: 6px;
+        }
+        #chatAttachMeta { color: %(subtext)s; font-size: 11px; }
+        QToolButton#chatAttachRemove {
+            border: none; background: transparent; color: %(subtext)s;
+            font-size: 12px; padding: 0 4px; border-radius: 4px;
+        }
+        QToolButton#chatAttachRemove:hover { background: %(hover)s; color: %(danger)s; }
+        QPlainTextEdit#chatInput {
+            border: 1px solid %(field_border)s; border-radius: 8px;
+            background: %(field_bg)s; color: %(text)s;
+            font-size: 13px; padding: 6px 8px;
+            selection-background-color: %(selected)s;
+        }
+        QPlainTextEdit#chatInput:focus { border-color: %(accent)s; }
+        QPushButton#chatActionBtn {
+            border: 1px solid %(field_border)s; border-radius: 6px;
+            background: %(button_bg)s; color: %(button_text)s;
+            font-size: 12px; padding: 4px 10px;
+        }
+        QPushButton#chatActionBtn:hover { background: %(hover)s; }
+        QPushButton#chatActionBtn:disabled { color: %(subtext)s; }
+        QPushButton#chatSendBtn {
+            border: 1px solid %(accent)s; border-radius: 6px;
+            background: %(accent)s; color: #FFFFFF;
+            font-size: 12px; padding: 4px 14px;
+        }
+        QPushButton#chatSendBtn:hover { background: %(accent_hover)s; border-color: %(accent_hover)s; }
+        QPushButton#chatSendBtn:disabled {
+            background: %(hover)s; border-color: %(field_border)s; color: %(subtext)s;
+        }
+        QPushButton#chatStopBtn {
+            border: 1px solid %(danger)s; border-radius: 6px;
+            background: transparent; color: %(danger)s;
+            font-size: 12px; padding: 4px 12px;
+        }
+        QPushButton#chatStopBtn:hover { background: %(hover)s; }
+        #chatHint { color: %(subtext)s; font-size: 11px; }
+        QScrollBar:vertical { width: 6px; background: transparent; }
+        QScrollBar::handle:vertical { background: %(scroll)s; border-radius: 3px; min-height: 20px; }
+    """ % t

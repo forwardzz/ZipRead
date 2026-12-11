@@ -27,14 +27,14 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from qt_compat import QApplication, QImage, QRect  # noqa: E402
+from quicktranslate.qt_compat import QApplication, QImage, QRect  # noqa: E402
 
-import config_store  # noqa: E402
-import llm  # noqa: E402
-import ocr_winrt  # noqa: E402
-import screenshot_capture  # noqa: E402
-import shot_pipeline  # noqa: E402
-from shot_types import (  # noqa: E402
+import quicktranslate.config_store as config_store  # noqa: E402
+import quicktranslate.llm as llm  # noqa: E402
+import quicktranslate.ocr.ocr_winrt as ocr_winrt  # noqa: E402
+import quicktranslate.shot.screenshot_capture as screenshot_capture  # noqa: E402
+import quicktranslate.shot.shot_pipeline as shot_pipeline  # noqa: E402
+from quicktranslate.shot.shot_types import (  # noqa: E402
     NoTextError, OcrError, OcrUnavailableError, RegionTooLargeError, ShotError,
 )
 

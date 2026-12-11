@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """截图框选遮罩：冻结屏幕图 + 半透明遮罩 + 红框选区。"""
 
-from qt_compat import (
+from quicktranslate.qt_compat import (
     ANTIALIASING, QApplication, QColor, QFontMetrics, QImage, QPainter, QRect, Qt, QWidget,
     QT6, pyqtSignal,
 )

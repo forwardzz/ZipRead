@@ -6,13 +6,13 @@ import ctypes.wintypes as wt
 import os
 import sys
 import traceback
-from qt_compat import QApplication, QFont, QLocalServer, QT6, QTimer, Qt, TRAY_WARNING
-from config_store import (
+from quicktranslate.qt_compat import QApplication, QFont, QLocalServer, QT6, QTimer, Qt, TRAY_WARNING
+from quicktranslate.config_store import (
     APP_NAME, APP_VERSION, SERVER_NAME, append_history, load_config, log,
 )
-from llm import is_translatable, provider_chain, translate_text
-from win_platform import connect_existing, copy_to_clipboard
-from main_window import MainWindow
+from quicktranslate.llm import is_translatable, provider_chain, translate_text
+from quicktranslate.win_platform import connect_existing, copy_to_clipboard
+from quicktranslate.ui.main_window import MainWindow
 
 USAGE = """QuickTranslate %s
 

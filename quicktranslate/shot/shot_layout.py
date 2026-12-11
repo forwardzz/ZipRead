@@ -7,7 +7,7 @@
 import functools
 import html
 
-from theme import theme_colors
+from quicktranslate.theme import theme_colors
 
 
 def is_cjk(ch):

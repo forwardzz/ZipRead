@@ -5,7 +5,7 @@ import html
 import urllib.error
 import urllib.parse
 import urllib.request
-from theme import theme_colors
+from quicktranslate.theme import theme_colors
 
 def fit_dialog_size(width, height, avail_width, avail_height,
                     min_width=420, min_height=360):

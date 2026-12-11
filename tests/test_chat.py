@@ -9,16 +9,16 @@ import urllib.error
 import pytest
 
 qt = pytest.importorskip("qt")
-chat_window = pytest.importorskip("peekread.ui.chat_window")
-config_store = pytest.importorskip("peekread.config_store")
-llm = pytest.importorskip("peekread.llm")
-main_window = pytest.importorskip("peekread.ui.main_window")
-screenshot_capture = pytest.importorskip("peekread.shot.screenshot_capture")
-shot_pipeline = pytest.importorskip("peekread.shot.shot_pipeline")
-win_platform = pytest.importorskip("peekread.win_platform")
-workers = pytest.importorskip("peekread.workers")
+chat_window = pytest.importorskip("zipread.ui.chat_window")
+config_store = pytest.importorskip("zipread.config_store")
+llm = pytest.importorskip("zipread.llm")
+main_window = pytest.importorskip("zipread.ui.main_window")
+screenshot_capture = pytest.importorskip("zipread.shot.screenshot_capture")
+shot_pipeline = pytest.importorskip("zipread.shot.shot_pipeline")
+win_platform = pytest.importorskip("zipread.win_platform")
+workers = pytest.importorskip("zipread.workers")
 
-from peekread.qt_compat import QColor, QImage, QObject, QRect, pyqtSignal  # noqa: E402
+from zipread.qt_compat import QColor, QImage, QObject, QRect, pyqtSignal  # noqa: E402
 
 try:
     from PyQt6.QtGui import QKeyEvent  # noqa: E402
@@ -452,7 +452,7 @@ def test_chat_hotkey_and_settings_roundtrip(win, qapp, monkeypatch):
 
 
 def test_chat_input_enter_shift_enter_paste_and_clear(win, qapp, monkeypatch):
-    from peekread.qt_compat import QMimeData
+    from zipread.qt_compat import QMimeData
 
     chat_win = win._ensure_chat_window()
     chat_win.summon()

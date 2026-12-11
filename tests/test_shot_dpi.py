@@ -3,12 +3,12 @@
 
 import pytest
 
-from peekread.qt_compat import QImage, QRect
+from zipread.qt_compat import QImage, QRect
 
-import peekread.ui.main_window as main_window
-import peekread.ocr.ocr_winrt as ocr_winrt
-import peekread.shot.shot_pipeline as shot_pipeline
-from peekread.shot.shot_types import OcrLine, RegionTooLargeError
+import zipread.ui.main_window as main_window
+import zipread.ocr.ocr_winrt as ocr_winrt
+import zipread.shot.shot_pipeline as shot_pipeline
+from zipread.shot.shot_types import OcrLine, RegionTooLargeError
 
 
 def _img(w=100, h=100):
@@ -28,7 +28,7 @@ def test_logical_anchor_handles_invalid_scale(qapp):
 
 
 def test_overlay_maps_widget_rect_to_frozen_pixels(qapp):
-    from peekread.ui.shot_overlay import ScreenshotOverlay
+    from zipread.ui.shot_overlay import ScreenshotOverlay
 
     frozen = _img(2000, 1200)
     overlay = ScreenshotOverlay(frozen)

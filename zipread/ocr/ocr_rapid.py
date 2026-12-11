@@ -13,9 +13,9 @@ import os
 import sys
 import threading
 
-from peekread.qt_compat import QImage, QRect
+from zipread.qt_compat import QImage, QRect
 
-from peekread.shot.shot_types import OcrError, OcrLine, OcrUnavailableError
+from zipread.shot.shot_types import OcrError, OcrLine, OcrUnavailableError
 
 try:  # PyQt6 主线
     _FMT_RGB888 = QImage.Format.Format_RGB888
@@ -82,7 +82,7 @@ def model_dir() -> str:
                 os.path.abspath(__file__)))), "assets", "ocr_models")
         if os.path.isdir(local):
             return local
-    import peekread.config_store as config_store
+    import zipread.config_store as config_store
 
     return str(config_store.DATA_DIR / "ocr_models")
 

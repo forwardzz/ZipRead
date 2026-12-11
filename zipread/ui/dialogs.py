@@ -3,22 +3,22 @@
 
 import json
 
-import peekread.config_store as config_store
-import peekread.workers as workers
-from peekread.qt_compat import (
+import zipread.config_store as config_store
+import zipread.workers as workers
+from zipread.qt_compat import (
     ECHO_PASSWORD, FRAME_NONE, MB_NO, MB_YES, QApplication, QCheckBox, QComboBox, QDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QToolButton, QVBoxLayout, QWidget,
     Qt,
 )
-from peekread.config_store import MODEL_PRESETS, PROVIDER_PRESETS, parse_models_text
+from zipread.config_store import MODEL_PRESETS, PROVIDER_PRESETS, parse_models_text
 
-from peekread.llm import is_local_endpoint, resolve_chat_provider
-from peekread.theme import (
+from zipread.llm import is_local_endpoint, resolve_chat_provider
+from zipread.theme import (
     APPEARANCE_OPTIONS, history_qss, resolve_dark, settings_qss, theme_colors,
 )
-from peekread.win_platform import parse_hotkey
-from peekread.ui.ui_utils import fit_dialog_size
+from zipread.win_platform import parse_hotkey
+from zipread.ui.ui_utils import fit_dialog_size
 
 # 后台线程的强引用，避免对话框关闭后 QThread 被 GC 时仍在运行
 _BG_WORKERS = set()
@@ -42,7 +42,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.cfg = json.loads(json.dumps(cfg))
         self._dark = resolve_dark(self.cfg) if dark is None else bool(dark)
-        self.setWindowTitle("PeekRead 设置")
+        self.setWindowTitle("ZipRead 设置")
         self.setMinimumWidth(480)
         self.setStyleSheet(settings_qss(theme_colors(self._dark)))
 

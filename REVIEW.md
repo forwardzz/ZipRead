@@ -35,8 +35,8 @@ set QT_QPA_PLATFORM=offscreen
 .venv6\Scripts\python.exe qt.py --version   :: 2.0.0
 
 :: PyQt6 打包冒烟
-.venv6\Scripts\pyinstaller.exe --noconfirm --clean PeekRead.spec
-dist\PeekRead.exe --version            :: 2.0.0
+.venv6\Scripts\pyinstaller.exe --noconfirm --clean ZipRead.spec
+dist\ZipRead.exe --version            :: 2.0.0
 
 :: winget 清单结构
 winget validate --manifest packaging\winget
@@ -45,7 +45,7 @@ winget validate --manifest packaging\winget
 ## 三、需要你手动确认的外部项
 
 1. **GUI 观感**：深色/浅色、设置窗展开高级区、历史下拉、详情窗 —— 自动化覆盖了结构与主题色，像素级观感只能人眼确认。
-2. **打包版托盘**：运行 `dist\PeekRead.exe`，确认托盘菜单、开机自启、单实例。
+2. **打包版托盘**：运行 `dist\ZipRead.exe`，确认托盘菜单、开机自启、单实例。
 3. **真实热键**：`Alt+Q` / `Alt+W` 在浏览器、VS Code、Word 里各试一次（`Alt+W` 会先模拟 Ctrl+C）。
 4. **Ollama**：本机装好 Ollama 后，设置里加预设或填 `http://127.0.0.1:11434/v1`，Key 留空，确认能出候选。
 5. **发布链路**：`git tag v2.0.0 && git push --tags` 后看 Actions 是否出 exe + `SHA256SUMS.txt` + Release Notes。

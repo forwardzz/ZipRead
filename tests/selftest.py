@@ -30,12 +30,12 @@ def check(name, cond, detail=""):
 tmp = Path(tempfile.mkdtemp(prefix="qt-selftest-"))
 
 # 自启动状态在 win_platform，历史/缓存路径在 config_store；改实际使用处的模块
-import peekread.config_store as config_store  # noqa: E402
-import peekread.win_platform as win_platform  # noqa: E402
+import zipread.config_store as config_store  # noqa: E402
+import zipread.win_platform as win_platform  # noqa: E402
 # A. 自启动目标：打包态指向 exe，源码态指向 start.vbs
 win_platform.STARTUP_DIR = tmp / "Startup"
 win_platform.STARTUP_DIR.mkdir(parents=True, exist_ok=True)
-win_platform.STARTUP_FILE = win_platform.STARTUP_DIR / "PeekRead.vbs"
+win_platform.STARTUP_FILE = win_platform.STARTUP_DIR / "ZipRead.vbs"
 win_platform.FROZEN = True
 qt.set_autostart(True)
 content = win_platform.STARTUP_FILE.read_text(encoding="utf-8")

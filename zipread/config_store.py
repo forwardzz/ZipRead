@@ -12,15 +12,15 @@ import sys
 import time
 from pathlib import Path
 
-APP_NAME = "PeekRead"
-LEGACY_APP_NAME = "QuickTranslate"
+APP_NAME = "ZipRead"
+LEGACY_APP_NAMES = ("PeekRead", "QuickTranslate")
 APP_VERSION = "2.3.0"
 WINDOW_W = 520
 HOTKEY_ID = 0x51A7
 SELECTION_HOTKEY_ID = 0x51A8
 SHOT_HOTKEY_ID = 0x51A9
 CHAT_HOTKEY_ID = 0x51AA
-SERVER_NAME = "PeekRead-" + (os.environ.get("USERNAME") or "user")
+SERVER_NAME = "ZipRead-" + (os.environ.get("USERNAME") or "user")
 
 _data_override = os.environ.get("QT_DATA_DIR")
 DATA_DIR = (
@@ -28,8 +28,9 @@ DATA_DIR = (
     if _data_override
     else Path(os.environ.get("APPDATA") or Path.home()) / APP_NAME
 )
-LEGACY_DATA_DIR = (
-    Path(os.environ.get("APPDATA") or Path.home()) / LEGACY_APP_NAME
+LEGACY_DATA_DIRS = tuple(
+    Path(os.environ.get("APPDATA") or Path.home()) / name
+    for name in LEGACY_APP_NAMES
 )
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.jsonl"
@@ -42,38 +43,45 @@ CACHE_MAX_ITEMS = 500
 CACHE_TTL = 7 * 86400
 STARTUP_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "Microsoft/Windows/Start Menu/Programs/Startup"
 STARTUP_FILE = STARTUP_DIR / (APP_NAME + ".vbs")
-LEGACY_STARTUP_FILE = STARTUP_DIR / (LEGACY_APP_NAME + ".vbs")
+LEGACY_STARTUP_FILES = tuple(
+    STARTUP_DIR / (name + ".vbs") for name in LEGACY_APP_NAMES
+)
 BASE_DIR = Path(__file__).resolve().parents[1]
 FROZEN = bool(getattr(sys, "frozen", False))
 APP_DIR = Path(sys.executable).resolve().parent if FROZEN else BASE_DIR
 
 
 def migrate_legacy_data():
-    """首次启动把旧 QuickTranslate 数据复制到 PeekRead 目录。
+    """首次启动把旧 PeekRead/QuickTranslate 数据复制到 ZipRead 目录。
 
-    旧目录保留，用户可自行删除；已存在新目录或设置了 QT_DATA_DIR 时跳过。
-    先复制到临时目录再改名，避免半成品新目录阻断下次迁移。
+    优先 PeekRead，再回退 QuickTranslate；旧目录保留，用户可自行删除。
+    已存在新目录或设置了 QT_DATA_DIR 时跳过。先复制到临时目录再改名，
+    避免半成品新目录阻断下次迁移。
     """
-    if _data_override or DATA_DIR.exists() or not LEGACY_DATA_DIR.is_dir():
+    if _data_override or DATA_DIR.exists():
+        return False
+    sources = [p for p in LEGACY_DATA_DIRS if p.is_dir()]
+    if not sources:
         return False
     staging = DATA_DIR.with_name(DATA_DIR.name + ".migrating")
-    try:
-        if staging.exists():
-            shutil.rmtree(staging)
-        staging.mkdir(parents=True)
-        for name in ("config.json", "history.jsonl", "chat_history.jsonl",
-                     "detail_cache.json", "translate_cache.json", "shot_cache.json"):
-            src = LEGACY_DATA_DIR / name
-            if src.is_file():
-                shutil.copy2(src, staging / name)
-        models = LEGACY_DATA_DIR / "ocr_models"
-        if models.is_dir():
-            shutil.copytree(models, staging / "ocr_models")
-        staging.rename(DATA_DIR)
-    except (OSError, shutil.Error):
-        shutil.rmtree(staging, ignore_errors=True)
-        return False
-    return True
+    for legacy in sources:
+        try:
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            for name in ("config.json", "history.jsonl", "chat_history.jsonl",
+                         "detail_cache.json", "translate_cache.json", "shot_cache.json"):
+                src = legacy / name
+                if src.is_file():
+                    shutil.copy2(src, staging / name)
+            models = legacy / "ocr_models"
+            if models.is_dir():
+                shutil.copytree(models, staging / "ocr_models")
+            staging.rename(DATA_DIR)
+            return True
+        except (OSError, shutil.Error):
+            shutil.rmtree(staging, ignore_errors=True)
+    return False
 
 
 PROVIDER_PRESETS = {

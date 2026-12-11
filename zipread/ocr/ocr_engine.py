@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """OCR 引擎调度：默认 RapidOCR（PP-OCRv6 tiny），不可用时回退 Windows OCR。"""
 
-import peekread.config_store as config_store
-import peekread.ocr.ocr_rapid as ocr_rapid
-import peekread.ocr.ocr_winrt as ocr_winrt
+import zipread.config_store as config_store
+import zipread.ocr.ocr_rapid as ocr_rapid
+import zipread.ocr.ocr_winrt as ocr_winrt
 
 ENGINE_RAPID = "rapid"
 ENGINE_WINRT = "winrt"

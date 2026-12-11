@@ -4,9 +4,9 @@
 import pytest
 
 qt = pytest.importorskip("qt")
-config_store = pytest.importorskip("peekread.config_store")
-win_platform = pytest.importorskip("peekread.win_platform")
-workers = pytest.importorskip("peekread.workers")
+config_store = pytest.importorskip("zipread.config_store")
+win_platform = pytest.importorskip("zipread.win_platform")
+workers = pytest.importorskip("zipread.workers")
 
 
 @pytest.fixture()

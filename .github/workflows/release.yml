@@ -38,18 +38,18 @@ jobs:
         run: python -m pytest tests -q
 
       - name: Build exe
-        run: pyinstaller --noconfirm --clean PeekRead.spec
+        run: pyinstaller --noconfirm --clean ZipRead.spec
 
       - name: Rename and checksum
         shell: pwsh
         run: |
           $ver = "$env:GITHUB_REF_NAME" -replace '^v', ''
-          $src = "dist/PeekRead.exe"
-          $dst = "dist/PeekRead-$ver-win64.exe"
+          $src = "dist/ZipRead.exe"
+          $dst = "dist/ZipRead-$ver-win64.exe"
           if (-not (Test-Path $src)) { throw "build did not produce $src" }
           Copy-Item $src $dst
           $hash = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
-          $line = "$hash  PeekRead-$ver-win64.exe"
+          $line = "$hash  ZipRead-$ver-win64.exe"
           [IO.File]::WriteAllText("dist/SHA256SUMS.txt", $line + "`n",
             [Text.UTF8Encoding]::new($false))
           Get-Content dist/SHA256SUMS.txt
@@ -64,18 +64,18 @@ jobs:
           } else {
             Write-Host "winget not available on runner; manifest validation skipped locally"
           }
-          Compress-Archive -Path packaging/out/* -DestinationPath dist/peekread-manifests.zip
+          Compress-Archive -Path packaging/out/* -DestinationPath dist/zipread-manifests.zip
 
       - name: Smoke test
-        run: .\dist\PeekRead-*-win64.exe --version
+        run: .\dist\ZipRead-*-win64.exe --version
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/PeekRead-*-win64.exe
+            dist/ZipRead-*-win64.exe
             dist/SHA256SUMS.txt
-            dist/peekread-manifests.zip
+            dist/zipread-manifests.zip
           fail_on_unmatched_files: true
           generate_release_notes: true
 

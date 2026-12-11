@@ -8,10 +8,10 @@
 
 输出：
 
-    packaging/out/winget/forwardzz.PeekRead.yaml
-    packaging/out/winget/forwardzz.PeekRead.installer.yaml
-    packaging/out/winget/forwardzz.PeekRead.locale.en-US.yaml
-    packaging/out/scoop/peekread.json
+    packaging/out/winget/forwardzz.ZipRead.yaml
+    packaging/out/winget/forwardzz.ZipRead.installer.yaml
+    packaging/out/winget/forwardzz.ZipRead.locale.en-US.yaml
+    packaging/out/scoop/zipread.json
 
 为什么要生成而不是手写：版本号与 SHA256 是手工复制最容易错的两处，且一错就是
 “安装成功但文件被篡改”级别的信任事故。这里从 SHA256SUMS.txt 直接取值，
@@ -30,9 +30,9 @@ try:
 except ImportError:  # pragma: no cover - 提示比 ImportError 更有用
     sys.exit("缺少 PyYAML：pip install -r requirements-dev.txt")
 
-REPO = "https://github.com/forwardzz/quick-translate"
-PACKAGE_ID = "forwardzz.PeekRead"
-ASSET = "PeekRead-{version}-win64.exe"
+REPO = "https://github.com/forwardzz/ZipRead"
+PACKAGE_ID = "forwardzz.ZipRead"
+ASSET = "ZipRead-{version}-win64.exe"
 SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 
 
@@ -87,7 +87,7 @@ def build_winget(version, sha256):
                 "InstallerUrl": asset_url(version),
                 "InstallerSha256": sha256.upper(),
                 "InstallerType": "portable",
-                "Commands": ["PeekRead"],
+                "Commands": ["ZipRead"],
             }
         ],
         "ManifestType": "installer",
@@ -100,32 +100,32 @@ def build_winget(version, sha256):
         "Publisher": "forwardzz",
         "PublisherUrl": REPO,
         "PublisherSupportUrl": REPO + "/issues",
-        "PackageName": "PeekRead",
+        "PackageName": "ZipRead",
         "PackageUrl": REPO,
         "License": "MIT",
         "LicenseUrl": REPO + "/blob/main/LICENSE",
         "ShortDescription": "Global-hotkey Chinese/English lookup popup: Alt+Q, three candidates, number keys copy.",
         "Description": (
-            "PeekRead is a tray-resident lookup window for Windows. Press Alt+Q to "
+            "ZipRead is a tray-resident lookup window for Windows. Press Alt+Q to "
             "open it beside the cursor, type a Chinese or English word, and get up to five "
             "candidates with phonetics, senses, collocations and examples. Press 1/2/3 to "
             "copy a candidate and hide the window. It talks directly to the OpenAI-compatible "
             "endpoint you configure; queries are never sent anywhere else."
         ),
-        "Moniker": "peekread",
+        "Moniker": "zipread",
         "Tags": ["translator", "dictionary", "chinese", "english", "productivity"],
         "ManifestType": "defaultLocale",
         "ManifestVersion": "1.6.0",
     }
     return {
-        "forwardzz.PeekRead.yaml": version_manifest,
-        "forwardzz.PeekRead.installer.yaml": installer_manifest,
-        "forwardzz.PeekRead.locale.en-US.yaml": locale_manifest,
+        "forwardzz.ZipRead.yaml": version_manifest,
+        "forwardzz.ZipRead.installer.yaml": installer_manifest,
+        "forwardzz.ZipRead.locale.en-US.yaml": locale_manifest,
     }
 
 
 def build_scoop(version, sha256):
-    url = asset_url(version) + "#/PeekRead.exe"
+    url = asset_url(version) + "#/ZipRead.exe"
     return {
         "version": version,
         "description": (
@@ -135,13 +135,13 @@ def build_scoop(version, sha256):
         "license": "MIT",
         "url": url,
         "hash": sha256,
-        "shortcuts": [["PeekRead.exe", "PeekRead"]],
+        "shortcuts": [["ZipRead.exe", "ZipRead"]],
         "checkver": {"github": REPO},
         "autoupdate": {
-            "url": "%s/releases/download/v$version/PeekRead-$version-win64.exe#/PeekRead.exe" % REPO,
+            "url": "%s/releases/download/v$version/ZipRead-$version-win64.exe#/ZipRead.exe" % REPO,
             "hash": {
                 "url": "%s/releases/download/v$version/SHA256SUMS.txt" % REPO,
-                "regex": r"(?m)^([a-f0-9]{64})\s+PeekRead-.*-win64\.exe$",
+                "regex": r"(?m)^([a-f0-9]{64})\s+ZipRead-.*-win64\.exe$",
             },
         },
     }
@@ -161,12 +161,12 @@ def write_manifests(version, sha256, out):
 
     for name, data in build_winget(version, sha256).items():
         _dump_yaml(data, winget_dir / name)
-    (scoop_dir / "peekread.json").write_text(
+    (scoop_dir / "zipread.json").write_text(
         json.dumps(build_scoop(version, sha256), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
         newline="\n",
     )
-    return winget_dir, scoop_dir / "peekread.json"
+    return winget_dir, scoop_dir / "zipread.json"
 
 
 def file_sha256(path):

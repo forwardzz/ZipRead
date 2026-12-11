@@ -8,7 +8,7 @@
     python tools/shot_proto.py --rect 100,100,900,400 --lang zh-Hans-CN
     python tools/shot_proto.py --image shot.png --json
 
-不读写真实 %APPDATA%\\PeekRead：配置来自 DEFAULT_CONFIG + QT_SHOT_* 环境变量，
+不读写真实 %APPDATA%\\ZipRead：配置来自 DEFAULT_CONFIG + QT_SHOT_* 环境变量，
 翻译缓存写到系统临时目录。翻译需要环境变量 QT_TRANSLATE_API_KEY/BASE_URL/MODEL。
 """
 
@@ -27,14 +27,14 @@ if str(ROOT) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from peekread.qt_compat import QApplication, QImage, QRect  # noqa: E402
+from zipread.qt_compat import QApplication, QImage, QRect  # noqa: E402
 
-import peekread.config_store as config_store  # noqa: E402
-import peekread.llm as llm  # noqa: E402
-import peekread.ocr.ocr_winrt as ocr_winrt  # noqa: E402
-import peekread.shot.screenshot_capture as screenshot_capture  # noqa: E402
-import peekread.shot.shot_pipeline as shot_pipeline  # noqa: E402
-from peekread.shot.shot_types import (  # noqa: E402
+import zipread.config_store as config_store  # noqa: E402
+import zipread.llm as llm  # noqa: E402
+import zipread.ocr.ocr_winrt as ocr_winrt  # noqa: E402
+import zipread.shot.screenshot_capture as screenshot_capture  # noqa: E402
+import zipread.shot.shot_pipeline as shot_pipeline  # noqa: E402
+from zipread.shot.shot_types import (  # noqa: E402
     NoTextError, OcrError, OcrUnavailableError, RegionTooLargeError, ShotError,
 )
 

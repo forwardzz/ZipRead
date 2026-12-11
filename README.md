@@ -1,15 +1,15 @@
-# PeekRead
+# ZipRead
 
 **简体中文** | [English](README_EN.md)
 
 > 想到一个中文词、不确定英文对应哪个词时，按 `Alt+Q` 即查即走：三个候选，附音标与例句，数字键直接复制。
 
-[![Release](https://img.shields.io/github/v/release/forwardzz/quick-translate)](https://github.com/forwardzz/quick-translate/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/forwardzz/quick-translate/total)](https://github.com/forwardzz/quick-translate/releases)
-[![License](https://img.shields.io/github/license/forwardzz/quick-translate)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://github.com/forwardzz/quick-translate/releases/latest)
+[![Release](https://img.shields.io/github/v/release/forwardzz/ZipRead)](https://github.com/forwardzz/ZipRead/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/forwardzz/ZipRead/total)](https://github.com/forwardzz/ZipRead/releases)
+[![License](https://img.shields.io/github/license/forwardzz/ZipRead)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://github.com/forwardzz/ZipRead/releases/latest)
 
-写英文时卡在一个中文词上——「刚度」「兜底」「防抖」——切浏览器查词太打断思路，装完整词典又嫌重。PeekRead 是一个常驻托盘的查词小窗：`Alt+Q` 在鼠标旁弹出，输入中文回车，拿到最多 3 个最常用的英文对应词，按数字键直接复制并收起窗口。
+写英文时卡在一个中文词上——「刚度」「兜底」「防抖」——切浏览器查词太打断思路，装完整词典又嫌重。ZipRead 是一个常驻托盘的查词小窗：`Alt+Q` 在鼠标旁弹出，输入中文回车，拿到最多 3 个最常用的英文对应词，按数字键直接复制并收起窗口。
 
 底层直连 OpenAI 兼容接口（默认阿里云百炼 `qwen3.8-flash`，可切 DeepSeek 或任意自定义接口），使用你自己的 API Key。**查询文本只发送给你配置的那个接口，不经过其他服务器**；Key 与历史只存在本机。
 
@@ -17,10 +17,10 @@
 
 ## 下载（免安装）
 
-到 [Releases](https://github.com/forwardzz/quick-translate/releases/latest) 下载 `QuickTranslate-2.3.0-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\PeekRead\config.json`，API Key 只存本地、不写进程序。
+到 [Releases](https://github.com/forwardzz/ZipRead/releases/latest) 下载 `QuickTranslate-2.3.0-win64.exe`，双击即用，**不需要装 Python**。配置写在 `%APPDATA%\ZipRead\config.json`，API Key 只存本地、不写进程序。
 
-> 项目已更名为 PeekRead（GitHub 仓库仍是 forwardzz/quick-translate）：v2.3.0 安装包仍是旧文件名 `QuickTranslate-2.3.0-win64.exe`，PeekRead 3.0.0 发布后切换为 `PeekRead-3.0.0-win64.exe`。
-> 首次启动会把 `%APPDATA%\QuickTranslate` 的配置、历史与缓存复制到 `%APPDATA%\PeekRead`，旧目录保留；旧版 `QuickTranslate.vbs` 自启项也会迁为 `PeekRead.vbs`。
+> 项目已更名为 ZipRead（GitHub 仓库也已更名为 forwardzz/ZipRead）：v2.3.0 安装包仍是旧文件名 `QuickTranslate-2.3.0-win64.exe`，ZipRead 3.0.0 发布后切换为 `ZipRead-3.0.0-win64.exe`。
+> 首次启动会优先把 `%APPDATA%\PeekRead`（若不存在则 `%APPDATA%\QuickTranslate`）的配置、历史与缓存复制到 `%APPDATA%\ZipRead`，旧目录保留；旧版 `PeekRead.vbs` / `QuickTranslate.vbs` 自启项也会迁为 `ZipRead.vbs`。
 
 下载后建议校验完整性：
 
@@ -56,7 +56,7 @@ certutil -hashfile QuickTranslate-2.3.0-win64.exe SHA256
 
 - **对话框内无 OCR 截图注入**：在对话窗口激活时按 `Alt+S`（或点击输入栏「📷 截图」），会先临时隐藏对话窗、复用截图框选遮罩选区，松手后**跳过 1 秒防抖与本地 OCR**，直接把内存截图注入对话附件栏随提问发送（也支持 `Ctrl+V` 直接贴图）。
 - **保留截图 OCR 翻译入口**：对话输入栏旁保留「🔍 截图翻译」按钮，可随时手动拉起 OCR 翻译卡片（不注入对话）；对话窗口未激活或隐藏时，按 `Alt+S` 仍按原逻辑执行截图 OCR 翻译。
-- **隐私与持久化**：文本对话历史持久化到 `%APPDATA%\PeekRead\chat_history.jsonl`（截图仅保留在内存，绝不落盘）。
+- **隐私与持久化**：文本对话历史持久化到 `%APPDATA%\ZipRead\chat_history.jsonl`（截图仅保留在内存，绝不落盘）。
 
 ## 截图翻译（`Alt+S`）
 
@@ -94,7 +94,7 @@ pythonw qt.py
 
 - 服务商：`dashscope` / `opencode` / `custom`
 - API Key、Base URL、模型名
-- 保存后立即生效，配置写在 `%APPDATA%\PeekRead\config.json`
+- 保存后立即生效，配置写在 `%APPDATA%\ZipRead\config.json`
 
 环境变量可临时覆盖（优先级最高）：`QT_API_KEY`、`QT_PROVIDER`、`QT_BASE_URL`、`QT_MODEL`、`QT_TIMEOUT`（对话段另有 `QT_CHAT_API_KEY`、`QT_CHAT_BASE_URL`、`QT_CHAT_MODEL`）。
 
@@ -117,7 +117,7 @@ pythonw qt.py
 
 ## 配置与数据
 
-全部在 `%APPDATA%\PeekRead\`：
+全部在 `%APPDATA%\ZipRead\`：
 
 - `config.json`：服务商、Key、模型、热键（`hotkey` / `hotkey_selection` / `hotkey_chat`）、外观（`appearance`: `system`/`light`/`dark`）、超时、候选数、开机自启、备用服务商（`fallback`）、对话助手（`chat`）、模型列表（`models`）、截图翻译（`hotkey_screenshot` / `shot_ocr_engine` / `shot_ocr_lang`）
 - `history.jsonl`：搜索历史，一行一条，最多 500 条；文件超过 256 KB 自动按查询去重压缩
@@ -163,10 +163,10 @@ python tests/selftest.py
 
 ```bat
 pip install -r requirements-dev.txt
-pyinstaller --noconfirm --clean PeekRead.spec
+pyinstaller --noconfirm --clean ZipRead.spec
 ```
 
-打包参数集中在 `PeekRead.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，并内置 RapidOCR 模型与 onnxruntime，产物约 **103 MB**（纯 WinOCR 版为 27 MB，多出的体积主要是 cv2、onnxruntime 与 6.9 MB 模型）。onefile 每次启动都要解压约 245 MB 运行库，`--version` 冷启动约 **2.8 s**（旧包约 1.4 s）；OCR 引擎预热后约 0.36 s。生成的 `dist\PeekRead.exe` 可直接双击；从终端带参数运行（`PeekRead.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
+打包参数集中在 `ZipRead.spec`，会排除 Qml/Quick/Svg/ANGLE 等用不到的 Qt 组件，并内置 RapidOCR 模型与 onnxruntime，产物约 **103 MB**（纯 WinOCR 版为 27 MB，多出的体积主要是 cv2、onnxruntime 与 6.9 MB 模型）。onefile 每次启动都要解压约 245 MB 运行库，`--version` 冷启动约 **2.8 s**（旧包约 1.4 s）；OCR 引擎预热后约 0.36 s。生成的 `dist\ZipRead.exe` 可直接双击；从终端带参数运行（`ZipRead.exe --version`）会自动接回父控制台。打包版里托盘「开机自启」指向 exe 自身，移动 exe 后需要重新勾选一次。
 
 > **conda 用户注意**：anaconda 自带的 PyQt 用的是改名后的 `Qt6Core_conda.dll`，PyInstaller 认不出来，打出的 exe 会报 `ImportError: DLL load failed while importing QtCore`。先 `python -m venv .venv` 建干净环境、`pip install PyQt6 pyinstaller` 再打包即可——本仓库的 Release 就是这么打的。
 
@@ -174,9 +174,9 @@ pyinstaller --noconfirm --clean PeekRead.spec
 
 - **截图翻译提示「系统未安装 WinRT OCR 组件：No module named 'winrt'」**：默认引擎 `RapidOCR` 不可用（未在当前运行的 Python 环境安装 `rapidocr>=3.10`，或只装了旧的 `rapidocr-onnxruntime`）时，程序会自动回退到 Windows OCR（`winrt`），若同时也没装 `winrt` 依赖包就会报此错（在设置里主动切到 `Windows OCR` 但缺 `winrt` 包也会同样报错）。处理方式：
   1. 确认实际运行 `qt.py` 的解释器（如 `start.vbs` 走的 `PATH` Python/conda，而非 `.venv`），在该环境中执行 `pip install -r requirements.txt`；
-  2. 装完依赖后**退出并重启**托盘里的 PeekRead 进程；
+  2. 装完依赖后**退出并重启**托盘里的 ZipRead 进程；
   3. 保持设置 → 高级设置中的「识别引擎」为默认的 `RapidOCR` 或「自动」（若确需用 `Windows OCR`，需额外安装 `winrt-runtime` 及 `winrt-Windows.Media.Ocr` 等投影包，并在系统语言设置中勾选安装对应「光学字符识别」包）；
-  4. 或直接下载运行 Release 便携版 `PeekRead-<ver>-win64.exe`（已内置全部依赖与模型）。
+  4. 或直接下载运行 Release 便携版 `ZipRead-<ver>-win64.exe`（已内置全部依赖与模型）。
 - **提示「API Key 无效或未授权（401）」**：Key 填错、过期，或 Base URL 与服务商不匹配。
 - **请求超时**：默认 15 秒；代理不稳定时在设置里换模型，或检查 `HTTP_PROXY` / `HTTPS_PROXY`。
 - **热键没反应**：`Alt+Q` / `Alt+W` 被其他软件占用时，到「高级设置」里改，或直接编辑 `config.json` 的 `hotkey` / `hotkey_selection`（如 `ctrl+alt+q`）。
@@ -189,13 +189,13 @@ pyinstaller --noconfirm --clean PeekRead.spec
 ## 文件
 
 ```
-quick-translate/
+ZipRead/
 ├─ qt.py                 # 唯一入口（GUI + CLI；facade 仍导出 qt.<name>）
-├─ peekread/             # 实现包：app/config_store/llm/theme/win_platform/workers/qt_compat
+├─ zipread/             # 实现包：app/config_store/llm/theme/win_platform/workers/qt_compat
 │  ├─ ui/                # 主窗、设置、控件、对话、截图卡片与控制器
 │  ├─ shot/              # 截屏、布局与 OCR 流水线
 │  └─ ocr/               # OCR 调度、RapidOCR、WinRT OCR
-├─ PeekRead.spec         # PyInstaller 打包配置
+├─ ZipRead.spec         # PyInstaller 打包配置
 ├─ start.vbs / start_debug.bat
 ├─ packaging/            # winget / Scoop 清单与发布说明
 ├─ tools/                # 图标、演示 GIF、社交预览图生成脚本

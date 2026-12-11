@@ -50,7 +50,7 @@ def main(argv=None):
     root = Path(__file__).resolve().parent.parent
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from peekread.ocr.ocr_winrt import available_languages, is_available, recognize
+    from zipread.ocr.ocr_winrt import available_languages, is_available, recognize
 
     langs = []
     try:

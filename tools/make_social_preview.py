@@ -66,8 +66,8 @@ def main():
     d = ImageDraw.Draw(img)
 
     # 左侧品牌
-    d.text((72, 96), "QUICKTRANSLATE", font=font(F_MONO, 22), fill=ACCENT)
-    d.text((70, 140), "PeekRead", font=font(F_BOLD, 128), fill=FG)
+    d.text((72, 96), "ZIPREAD", font=font(F_MONO, 22), fill=ACCENT)
+    d.text((70, 140), "ZipRead", font=font(F_BOLD, 128), fill=FG)
     d.text((78, 300), "中英互查 · 一个热键 · 两秒拿到答案",
            font=font(F_REG, 30), fill=MUTED)
 
@@ -103,7 +103,7 @@ def main():
     d.text((px + pw - 82, py + ph - 54), "详情", font=font(F_REG, 17), fill=ACCENT)
 
     # 底部信息
-    d.text((78, H - 72), "Windows 10/11  ·  PyQt5  ·  仅把查询发给你自己的接口",
+    d.text((78, H - 72), "Windows 10/11  ·  PyQt6  ·  仅把查询发给你自己的接口",
            font=font(F_REG, 20), fill=(110, 116, 126))
 
     out = ROOT / "assets" / "social-preview.png"

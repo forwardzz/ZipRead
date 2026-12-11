@@ -12,8 +12,8 @@ import ctypes
 import ctypes.wintypes as wt
 import sys
 
-from peekread.qt_compat import QImage, QRect
-from peekread.shot.shot_types import ShotError
+from zipread.qt_compat import QImage, QRect
+from zipread.shot.shot_types import ShotError
 
 try:  # PyQt6 主线
     from PyQt6.QtCore import QBuffer, QIODevice

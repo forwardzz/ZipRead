@@ -4,11 +4,11 @@
 import pytest
 
 import qt
-from peekread.qt_compat import QApplication, QColor, QImage, QPoint, QRect, Qt
-from peekread.ui.shot_overlay import MIN_SELECTION, ScreenshotOverlay
-from peekread.ui.shot_window import (MAX_WIDTH, MIN_WIDTH, ShotCard, ShotPreview,
+from zipread.qt_compat import QApplication, QColor, QImage, QPoint, QRect, Qt
+from zipread.ui.shot_overlay import MIN_SELECTION, ScreenshotOverlay
+from zipread.ui.shot_window import (MAX_WIDTH, MIN_WIDTH, ShotCard, ShotPreview,
                          _rect_overlap_ratio, build_table, table_html)
-from peekread.shot.shot_types import OcrLine, ShotResult
+from zipread.shot.shot_types import OcrLine, ShotResult
 
 try:  # PyQt6 主线
     from PyQt6.QtGui import QFont, QFontDatabase

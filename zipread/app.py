@@ -6,15 +6,15 @@ import ctypes.wintypes as wt
 import os
 import sys
 import traceback
-from peekread.qt_compat import QApplication, QFont, QLocalServer, QT6, QTimer, Qt, TRAY_WARNING
-from peekread.config_store import (
+from zipread.qt_compat import QApplication, QFont, QLocalServer, QT6, QTimer, Qt, TRAY_WARNING
+from zipread.config_store import (
     APP_NAME, APP_VERSION, SERVER_NAME, append_history, load_config, log,
 )
-from peekread.llm import is_translatable, provider_chain, translate_text
-from peekread.win_platform import connect_existing, copy_to_clipboard
-from peekread.ui.main_window import MainWindow
+from zipread.llm import is_translatable, provider_chain, translate_text
+from zipread.win_platform import connect_existing, copy_to_clipboard
+from zipread.ui.main_window import MainWindow
 
-USAGE = """PeekRead %s
+USAGE = """ZipRead %s
 
   pythonw qt.py                 启动托盘常驻
   python  qt.py <中文>          命令行翻译

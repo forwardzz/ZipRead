@@ -10,10 +10,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import peekread.config_store as config_store
-import peekread.win_platform as win_platform
-import peekread.workers as workers
-from peekread.qt_compat import (
+import zipread.config_store as config_store
+import zipread.win_platform as win_platform
+import zipread.workers as workers
+from zipread.qt_compat import (
     ANTIALIASING, DIALOG_ACCEPTED, EVENT_KEY_PRESS, EVENT_WINDOW_DEACTIVATE,
     FONT_WEIGHT_BOLD, QAction, QApplication, QColor, QCursor, QFont, QFrame,
     QGraphicsDropShadowEffect, QHBoxLayout, QIcon, QLabel, QListWidget, QListWidgetItem,
@@ -21,28 +21,28 @@ from peekread.qt_compat import (
     QSystemTrayIcon, QTextBrowser, QTimer, QToolButton, QVBoxLayout, QWidget, Qt,
     QFontMetrics, TRAY_DOUBLE_CLICK, TRAY_INFORMATION, TRAY_TRIGGER,
 )
-from peekread.config_store import (
+from zipread.config_store import (
     APP_NAME, BASE_DIR, CHAT_HOTKEY_ID, PROVIDER_PRESETS, SELECTION_HOTKEY_ID, SHOT_HOTKEY_ID,
     WINDOW_W, append_history,
     clear_history, get_cached_detail, load_detail_cache, load_history, log, migrate_models,
     normalize_models, save_detail_cache,
 )
-from peekread.llm import DOMAINS, is_translatable, parse_domain_prefix
-from peekread.theme import (
+from zipread.llm import DOMAINS, is_translatable, parse_domain_prefix
+from zipread.theme import (
     app_palette, detail_qss, main_qss, popup_qss, resolve_dark, theme_colors, toast_color,
 )
-from peekread.win_platform import (
+from zipread.win_platform import (
     HotkeyFilter, autostart_enabled, restore_clipboard, set_autostart,
 )
-from peekread.workers import DetailWorker
-from peekread.ui.ui_utils import _event_global_pos, build_detail_html
-from peekread.ui.widgets import ModelPopup, SmartLineEdit
-from peekread.ui.dialogs import HistoryDialog, SettingsDialog
-from peekread.ui.chat_window import ChatWindow
-from peekread.ui.shot_controller import (
+from zipread.workers import DetailWorker
+from zipread.ui.ui_utils import _event_global_pos, build_detail_html
+from zipread.ui.widgets import ModelPopup, SmartLineEdit
+from zipread.ui.dialogs import HistoryDialog, SettingsDialog
+from zipread.ui.chat_window import ChatWindow
+from zipread.ui.shot_controller import (
     SHOT_AUTO_DELAY_MS, ShotController, logical_anchor as _logical_anchor,
 )
-from peekread.ui.shot_overlay import ScreenshotOverlay
+from zipread.ui.shot_overlay import ScreenshotOverlay
 
 
 class MainWindow(QWidget):

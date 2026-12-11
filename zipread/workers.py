@@ -4,9 +4,9 @@
 import copy
 import threading
 
-from peekread.qt_compat import QThread, pyqtSignal
-from peekread.llm import ChatCanceledError, chat, chat_stream, fetch_detail, translate_text
-from peekread.shot.shot_types import ShotCanceledError, ShotError, ShotResult
+from zipread.qt_compat import QThread, pyqtSignal
+from zipread.llm import ChatCanceledError, chat, chat_stream, fetch_detail, translate_text
+from zipread.shot.shot_types import ShotCanceledError, ShotError, ShotResult
 
 
 def _snapshot_cfg(cfg):
@@ -86,10 +86,10 @@ class ShotWorker(QThread):
 
     def _run_translate_only(self):
         """重译：已有 OCR 行，只调翻译（保留原图、段落分组和引擎信息）。"""
-        from peekread.shot.shot_pipeline import (
+        from zipread.shot.shot_pipeline import (
             _detect_direction, build_result, compose_text, group_paragraphs, translate_texts,
         )
-        from peekread.qt_compat import QImage
+        from zipread.qt_compat import QImage
 
         image = self.image if self.image is not None else QImage()
         if self._paragraphs is not None:
@@ -134,8 +134,8 @@ class ShotWorker(QThread):
 
     def _ocr_only_result(self):
         """翻译失败时重跑一次纯 OCR，保住可重译的原文。"""
-        from peekread.ocr.ocr_engine import recognize
-        from peekread.shot.shot_pipeline import build_result
+        from zipread.ocr.ocr_engine import recognize
+        from zipread.shot.shot_pipeline import build_result
 
         lines, engine = recognize(self.image, self.cfg)
         return build_result(self.image, lines, engine=engine)
@@ -165,7 +165,7 @@ class ShotWorker(QThread):
                 return
 
             if self.image is not None:
-                from peekread.shot.shot_pipeline import run_shot
+                from zipread.shot.shot_pipeline import run_shot
                 try:
                     try:
                         result = run_shot(
